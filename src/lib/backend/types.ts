@@ -149,6 +149,7 @@ export interface ConfigSetResult {
 export interface ConnectedMessage {
 	type: 'connected';
 	session_token: string;
+	tts?: boolean;
 }
 
 export interface Attachment {
@@ -208,7 +209,7 @@ export interface Viseme {
 export interface EmotionEventMessage {
 	type: 'event';
 	event: 'emotion';
-	data: { emotion: string };
+	data: { emotion: string; at: number };
 }
 
 export interface AudioEventMessage {
@@ -217,9 +218,21 @@ export interface AudioEventMessage {
 	data: {
 		audio: string;
 		format: string;
+		text: string;
 		duration_ms?: number;
 		emotion?: string;
 	};
+}
+
+export interface SubtitleEventMessage {
+	type: 'event';
+	event: 'subtitle';
+	data: { text: string };
+}
+
+export interface SpeechSegmentEvent {
+	text: string;
+	durationMs: number;
 }
 
 export interface Live2dSyncMessage {
@@ -313,6 +326,7 @@ export interface TitleUpdateEventMessage {
 export type EventMessage =
 	| EmotionEventMessage
 	| AudioEventMessage
+	| SubtitleEventMessage
 	| LipsyncEventMessage
 	| ToolCallEventMessage
 	| ToolResultEventMessage

@@ -26,16 +26,23 @@ let activeAudio: HTMLAudioElement | null = null;
 /** Scheduled lipsync animation frame ID. */
 let lipsyncRafId: number | null = null;
 
+interface QueuedExpression {
+	name: string;
+	at: number;
+}
+
 interface AudioQueueEntry {
-	dataUrl: string;
+	dataUrl?: string;
+	text: string;
 	durationMs?: number;
 	visemes?: Viseme[];
-	expression?: string;
+	expressions: QueuedExpression[];
 }
 const audioQueue: AudioQueueEntry[] = [];
 let audioPlaying = false;
-/** Expression received while audio is playing; applied when the next clip starts. */
-let pendingExpression: string | null = null;
+/** Expressions received before their audio arrives; attached to the next clip. */
+let pendingExpressions: QueuedExpression[] = [];
+let expressionTimers: ReturnType<typeof setTimeout>[] = [];
 
 async function ensureLoaded() {
 	if (initialized) return;
@@ -229,24 +236,35 @@ export function setFocus(x: number, y: number): void {
  * Enqueue a base64-encoded audio clip for sequential playback.
  * Attach viseme data via `attachLipsyncToLast` before the entry starts playing.
  */
-export function playAudio(audioB64: string, format: string, durationMs?: number): void {
+export function playAudio(audioB64: string, format: string, text: string, durationMs?: number): void {
 	audioQueue.push({
 		dataUrl: `data:audio/${format};base64,${audioB64}`,
+		text,
 		durationMs,
-		expression: pendingExpression ?? undefined
+		expressions: pendingExpressions
 	});
-	pendingExpression = null;
+	pendingExpressions = [];
+	if (!audioPlaying) playNextAudio();
+}
+
+/** Enqueue a subtitle-only entry (TTS failed) into the same playback queue to preserve order. */
+export function queueSubtitle(text: string): void {
+	audioQueue.push({
+		text,
+		expressions: pendingExpressions
+	});
+	pendingExpressions = [];
 	if (!audioPlaying) playNextAudio();
 }
 
 /**
  * Apply an expression in sync with TTS playback.
- * The backend sends each sentence's emotion right before its audio, often while an earlier
- * sentence is still playing; defer it to that sentence's clip instead of switching early.
+ * The backend sends each sentence's emotions right before its audio, with `at` in [0, 1]
+ * indicating where in the clip to switch.
  */
-export function queueExpression(name: string): void {
-	if (audioPlaying) {
-		pendingExpression = name;
+export function queueExpression(name: string, at: number): void {
+	if (audioPlaying || at > 0) {
+		pendingExpressions.push({ name, at });
 	} else {
 		setExpression(name);
 	}
@@ -267,6 +285,7 @@ export function attachLipsyncToLast(visemes: Viseme[]): void {
 /** Bumped by `stopSpeaking` so callbacks of a cut-off clip can't advance the next one. */
 let playbackGen = 0;
 let speakingListener: ((speaking: boolean) => void) | null = null;
+let segmentListener: ((text: string, durationMs: number) => void) | null = null;
 
 function setAudioPlaying(playing: boolean): void {
 	if (audioPlaying === playing) return;
@@ -279,11 +298,16 @@ export function onSpeakingChange(cb: ((speaking: boolean) => void) | null): void
 	speakingListener = cb;
 }
 
+/** Notified when each speech segment (audio or subtitle) starts playing. */
+export function onSpeechSegment(cb: ((text: string, durationMs: number) => void) | null): void {
+	segmentListener = cb;
+}
+
 /** Cut the current clip and drop everything queued. */
 export function stopSpeaking(): void {
 	playbackGen++;
 	audioQueue.length = 0;
-	pendingExpression = null;
+	pendingExpressions = [];
 	cancelLipsync();
 	stopAudio();
 	const model = currentModel as any;
@@ -298,21 +322,48 @@ export function stopSpeaking(): void {
 	setAudioPlaying(false);
 }
 
+function clearExpressionTimers(): void {
+	for (const id of expressionTimers) clearTimeout(id);
+	expressionTimers = [];
+}
+
+function scheduleExpressions(expressions: QueuedExpression[], totalDurationMs: number): void {
+	for (const expr of expressions) {
+		if (expr.at > 0) {
+			expressionTimers.push(setTimeout(() => setExpression(expr.name), expr.at * totalDurationMs));
+		}
+	}
+}
+
 function playNextAudio(): void {
+	clearExpressionTimers();
 	const entry = audioQueue.shift();
 	if (!entry) {
 		setAudioPlaying(false);
-		// An expression with no audio after it (e.g. TTS failed) still takes effect.
-		if (pendingExpression) setExpression(pendingExpression);
-		pendingExpression = null;
+		// Expressions with no audio after them (e.g. TTS failed) still take effect.
+		if (pendingExpressions.length > 0) {
+			setExpression(pendingExpressions[pendingExpressions.length - 1].name);
+			pendingExpressions = [];
+		}
 		return;
 	}
 	setAudioPlaying(true);
-	const { dataUrl, durationMs, visemes, expression } = entry;
-	if (expression) setExpression(expression);
+	const { dataUrl, text, durationMs, visemes, expressions } = entry;
+	if (!dataUrl) {
+		for (const expr of expressions) setExpression(expr.name);
+		segmentListener?.(text, 0);
+		playNextAudio();
+		return;
+	}
 
 	const gen = playbackGen;
 	let advanced = false;
+	let segmentEmitted = false;
+	function emitSegment(ms: number) {
+		if (segmentEmitted) return;
+		segmentEmitted = true;
+		segmentListener?.(text, ms);
+	}
 	function advance() {
 		if (advanced || gen !== playbackGen) return;
 		advanced = true;
@@ -320,30 +371,65 @@ function playNextAudio(): void {
 	}
 
 	if (hasNativeLipSync && currentModel) {
-		(currentModel as any).speak(dataUrl);
-
 		const probe = new Audio(dataUrl);
 		probe.addEventListener(
 			'loadedmetadata',
 			() => {
-				setTimeout(advance, probe.duration * 1000 + 200);
+				if (gen !== playbackGen) return;
+				const ms = probe.duration * 1000;
+				for (const expr of expressions) {
+					if (expr.at === 0) setExpression(expr.name);
+				}
+				scheduleExpressions(expressions, ms);
+				(currentModel as any).speak(dataUrl);
+				emitSegment(ms);
+				setTimeout(advance, ms + 200);
 			},
 			{ once: true }
 		);
-		probe.addEventListener('error', advance, { once: true });
+		probe.addEventListener(
+			'error',
+			() => {
+				emitSegment(0);
+				advance();
+			},
+			{ once: true }
+		);
 		if (durationMs) setTimeout(advance, durationMs + 100);
 	} else {
 		stopAudio();
-		activeAudio = new Audio(dataUrl);
-		if (visemes) scheduleLipsync(visemes);
-		activeAudio.addEventListener('ended', advance, { once: true });
-		activeAudio.addEventListener('error', advance, { once: true });
+		const audio = new Audio(dataUrl);
+		activeAudio = audio;
+		audio.addEventListener(
+			'loadedmetadata',
+			() => {
+				if (gen !== playbackGen) return;
+				const ms = audio.duration * 1000;
+				for (const expr of expressions) {
+					if (expr.at === 0) setExpression(expr.name);
+				}
+				scheduleExpressions(expressions, ms);
+				if (visemes) scheduleLipsync(visemes);
+				emitSegment(ms);
+				audio.play().catch((e) => console.warn('[live2d] audio play failed:', e));
+			},
+			{ once: true }
+		);
+		audio.addEventListener('ended', advance, { once: true });
+		audio.addEventListener(
+			'error',
+			() => {
+				emitSegment(0);
+				advance();
+			},
+			{ once: true }
+		);
 		if (durationMs) setTimeout(advance, durationMs + 100);
-		activeAudio.play().catch((e) => console.warn('[live2d] audio play failed:', e));
 	}
 }
 
 function stopAudio(): void {
+	clearExpressionTimers();
 	if (activeAudio) {
 		activeAudio.pause();
 		activeAudio = null;

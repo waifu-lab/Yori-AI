@@ -38,8 +38,10 @@
 		loadModelFromUrl,
 		needsBackendLipsync,
 		onSpeakingChange,
+		onSpeechSegment,
 		playAudio,
 		queueExpression,
+		queueSubtitle,
 		setFocus,
 		setModelTransform,
 		stopSpeaking
@@ -50,6 +52,12 @@
 	let speaking = $state(false);
 	let generating = $state(false);
 	let floatChatVisible = $state(false);
+	let turnDone = false;
+
+	function emitSpeechIdle() {
+		turnDone = false;
+		emit('speech-idle').catch(() => {});
+	}
 
 	let stopping = false;
 	let stoppingTimer: ReturnType<typeof setTimeout> | null = null;
@@ -287,6 +295,13 @@
 		onSpeakingChange((value) => {
 			speaking = value;
 			emit('live2d-speaking', value).catch(() => {});
+			if (!value && turnDone) {
+				emitSpeechIdle();
+			}
+		});
+
+		onSpeechSegment((text, durationMs) => {
+			emit('speech-segment', { text, durationMs }).catch(() => {});
 		});
 
 		const floatChat = await Window.getByLabel('float-chat');
@@ -300,14 +315,20 @@
 			}),
 			onChunk(() => {
 				generating = true;
+				turnDone = false;
 			}),
 			onDone(() => {
 				generating = false;
+				turnDone = true;
+				if (!speaking) {
+					emitSpeechIdle();
+				}
 			}),
 			onStopRequested(() => {
 				stopping = true;
 				generating = false;
 				stopSpeaking();
+				emitSpeechIdle();
 				if (stoppingTimer !== null) clearTimeout(stoppingTimer);
 				stoppingTimer = setTimeout(finishStopping, STOP_ACK_TIMEOUT_MS);
 			}),
@@ -320,11 +341,13 @@
 		]);
 
 		unlistenEvent = await onEvent((msg) => {
-			if (stopping && (msg.event === 'audio' || msg.event === 'lipsync' || msg.event === 'emotion')) return;
+			if (stopping && (msg.event === 'audio' || msg.event === 'lipsync' || msg.event === 'emotion' || msg.event === 'subtitle')) return;
 			if (msg.event === 'emotion') {
-				queueExpression(msg.data.emotion);
+				queueExpression(msg.data.emotion, msg.data.at);
 			} else if (msg.event === 'audio') {
-				playAudio(msg.data.audio, msg.data.format, msg.data.duration_ms);
+				playAudio(msg.data.audio, msg.data.format, msg.data.text, msg.data.duration_ms);
+			} else if (msg.event === 'subtitle') {
+				queueSubtitle(msg.data.text);
 			} else if (msg.event === 'lipsync' && needsBackendLipsync()) {
 				attachLipsyncToLast(msg.data.visemes);
 			} else if (msg.event === 'dialogue') {
@@ -387,6 +410,7 @@
 		if (idleReportTimer !== null) clearInterval(idleReportTimer);
 		finishStopping();
 		onSpeakingChange(null);
+		onSpeechSegment(null);
 		window.removeEventListener('keydown', markUserInput);
 		window.removeEventListener('mousedown', markUserInput);
 		window.removeEventListener('mousemove', markUserInput);

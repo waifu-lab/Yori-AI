@@ -1,7 +1,8 @@
-import type { UnlistenFn } from '@tauri-apps/api/event';
-import { dropTail } from '$lib/backend/http';
-import { onChunk, onDone, onError, onEvent, onStopped, onTranscript } from '$lib/backend/ws';
-import type { ApprovalRequestedEventMessage, ApprovalStatus, ChatEntry, DelegateEntry, MessageEntry, ToolEntry } from '$lib/backend/types';
+import { listen, TauriEvent, type UnlistenFn } from '@tauri-apps/api/event';
+import { Window } from '@tauri-apps/api/window';
+import { dropTail, getStatus } from '$lib/backend/http';
+import { onChunk, onConnected, onDone, onError, onEvent, onStopped, onStopRequested, onTranscript } from '$lib/backend/ws';
+import type { ApprovalRequestedEventMessage, ApprovalStatus, ChatEntry, DelegateEntry, MessageEntry, SpeechSegmentEvent, ToolEntry } from '$lib/backend/types';
 
 export type { ChatEntry, DelegateEntry, MessageEntry, ToolEntry };
 
@@ -12,29 +13,69 @@ class ChatStore {
 
 	private unlisteners: UnlistenFn[] = [];
 
+	private ttsEnabled = false;
+	private live2dExists = false;
+	private deferredFull = new Map<string, string>();
+	private deferredDoneReqs = new Set<string>();
+	private activeSpeechId: string | null = null;
+	private speechIdlePending = false;
+	private typewriterTimer: ReturnType<typeof setInterval> | null = null;
+	private typewriterTargetId: string | null = null;
+	private typewriterChars: string[] = [];
+	private typewriterIndex = 0;
+
+	private get deferDisplay() {
+		return this.ttsEnabled && this.live2dExists;
+	}
+
 	get busy() {
 		return this.inflight.length > 0;
 	}
 
 	async init() {
-		const [unTranscript, unChunk, unDone, unErr, unEvt, unStopped] = await Promise.all([
+		this.live2dExists = (await Window.getByLabel('live2d-preview')) !== null;
+		void getStatus().then((s) => {
+			this.ttsEnabled = s.voice.tts_enabled;
+		});
+
+		const [
+			unTranscript,
+			unChunk,
+			unDone,
+			unErr,
+			unEvt,
+			unStopReq,
+			unStopped,
+			unConnected,
+			unSegment,
+			unIdle,
+			unLive2dCreated,
+			unLive2dDestroyed
+		] = await Promise.all([
 			onTranscript((msg) => {
 				this.addUserMessage(msg.request_id, msg.content);
 			}),
 
 			onChunk((msg) => {
 				const aid = this.currentAsstId(msg.request_id);
-				const idx = this.messages.findIndex((m) => m.id === aid);
-				if (idx !== -1) {
-					const entry = this.messages[idx] as ChatEntry;
-					this.messages[idx] = { ...entry, content: entry.content + msg.content };
-				} else {
-					this.messages.push({ id: aid, role: 'assistant', content: msg.content, pending: true });
+				if (this.deferDisplay) {
+					this.deferredFull.set(aid, (this.deferredFull.get(aid) ?? '') + msg.content);
+					this.activeSpeechId = aid;
+					this.speechIdlePending = false;
+					return;
 				}
+				this.appendToAssistant(aid, msg.content);
 			}),
 
 			onDone((msg) => {
 				const aid = this.currentAsstId(msg.request_id);
+				if (this.deferDisplay) {
+					this.deferredFull.set(aid, msg.content);
+					this.activeSpeechId = aid;
+					this.deferredDoneReqs.add(msg.request_id);
+					if (this.speechIdlePending) this.handleSpeechIdle();
+					return;
+				}
 				const idx = this.messages.findIndex((m) => m.id === aid);
 				if (idx !== -1) {
 					const entry = this.messages[idx] as ChatEntry;
@@ -44,10 +85,6 @@ class ChatStore {
 				}
 				this.asstSegment.delete(msg.request_id);
 				this.inflight = this.inflight.filter((id) => id !== msg.request_id);
-			}),
-
-			onStopped((msg) => {
-				this.finishInterrupted(msg.request_id !== null);
 			}),
 
 			onError((msg) => {
@@ -72,15 +109,74 @@ class ChatStore {
 				} else if (msg.event === 'stream_reset') {
 					this.dropStreamTail(msg.data.discard);
 				}
-			})
+			}),
+
+			onStopRequested(() => {
+				this.clearTypewriter();
+				this.deferredFull.clear();
+				this.deferredDoneReqs.clear();
+				this.activeSpeechId = null;
+				this.speechIdlePending = false;
+			}),
+
+			onStopped((msg) => {
+				this.finishInterrupted(msg.request_id !== null);
+			}),
+
+			onConnected((msg) => {
+				this.ttsEnabled = msg.tts === true;
+			}),
+
+			listen<SpeechSegmentEvent>('speech-segment', (e) => {
+				this.handleSpeechSegment(e.payload.text, e.payload.durationMs);
+			}),
+
+			listen('speech-idle', () => {
+				this.handleSpeechIdle();
+			}),
+
+			listen<{ label: string }>(TauriEvent.WINDOW_CREATED, (e) => {
+				if (e.payload.label === 'live2d-preview') {
+					this.live2dExists = true;
+				}
+			}),
+
+			listen(
+				TauriEvent.WINDOW_DESTROYED,
+				() => {
+					this.live2dExists = false;
+					if (this.deferredFull.size > 0) {
+						this.flushDeferred();
+					}
+				},
+				{ target: 'live2d-preview' }
+			)
 		]);
 
-		this.unlisteners = [unTranscript, unChunk, unDone, unErr, unEvt, unStopped];
+		this.unlisteners = [
+			unTranscript,
+			unChunk,
+			unDone,
+			unErr,
+			unEvt,
+			unStopReq,
+			unStopped,
+			unConnected,
+			unSegment,
+			unIdle,
+			unLive2dCreated,
+			unLive2dDestroyed
+		];
 	}
 
 	destroy() {
 		for (const fn of this.unlisteners) fn();
 		this.unlisteners = [];
+		this.clearTypewriter();
+		this.deferredFull.clear();
+		this.deferredDoneReqs.clear();
+		this.activeSpeechId = null;
+		this.speechIdlePending = false;
 		this.asstSegment.clear();
 		this.inflight = [];
 	}
@@ -90,7 +186,98 @@ class ChatStore {
 		if (!this.inflight.includes(requestId)) this.inflight = [...this.inflight, requestId];
 	}
 
+	private appendToAssistant(aid: string, chunk: string) {
+		const idx = this.messages.findIndex((m) => m.id === aid);
+		if (idx !== -1) {
+			const entry = this.messages[idx] as ChatEntry;
+			this.messages[idx] = { ...entry, content: entry.content + chunk };
+		} else {
+			this.messages.push({ id: aid, role: 'assistant', content: chunk, pending: true });
+		}
+	}
+
+	private clearTypewriter() {
+		if (this.typewriterTimer !== null) {
+			clearInterval(this.typewriterTimer);
+			this.typewriterTimer = null;
+		}
+		this.typewriterTargetId = null;
+		this.typewriterChars = [];
+		this.typewriterIndex = 0;
+	}
+
+	private flushTypewriter() {
+		const targetId = this.typewriterTargetId;
+		const rest = this.typewriterChars.slice(this.typewriterIndex).join('');
+		this.clearTypewriter();
+		if (targetId && rest) {
+			this.appendToAssistant(targetId, rest);
+		}
+	}
+
+	private handleSpeechSegment(text: string, durationMs: number) {
+		if (!this.deferDisplay || !this.activeSpeechId) return;
+		this.speechIdlePending = false;
+		this.flushTypewriter();
+		const aid = this.activeSpeechId;
+		if (durationMs <= 0) {
+			this.appendToAssistant(aid, text);
+			return;
+		}
+		const chars = Array.from(text);
+		if (chars.length === 0) return;
+		const interval = Math.min(200, Math.max(30, durationMs / chars.length));
+		this.appendToAssistant(aid, chars[0]);
+		if (chars.length === 1) return;
+		this.typewriterTargetId = aid;
+		this.typewriterChars = chars;
+		this.typewriterIndex = 1;
+		this.typewriterTimer = setInterval(() => {
+			this.appendToAssistant(aid, this.typewriterChars[this.typewriterIndex]);
+			this.typewriterIndex++;
+			if (this.typewriterIndex >= this.typewriterChars.length) {
+				this.clearTypewriter();
+			}
+		}, interval);
+	}
+
+	private flushDeferred() {
+		this.clearTypewriter();
+		this.speechIdlePending = false;
+		const pending = this.deferredDoneReqs.size === 0;
+		for (const [aid, full] of this.deferredFull) {
+			const idx = this.messages.findIndex((m) => m.id === aid);
+			if (idx !== -1) {
+				const entry = this.messages[idx] as ChatEntry;
+				this.messages[idx] = { ...entry, content: full, pending };
+			} else if (full) {
+				this.messages.push({ id: aid, role: 'assistant', content: full, pending });
+			}
+		}
+		this.deferredFull.clear();
+		this.activeSpeechId = null;
+		for (const reqId of this.deferredDoneReqs) {
+			this.asstSegment.delete(reqId);
+		}
+		this.inflight = this.inflight.filter((id) => !this.deferredDoneReqs.has(id));
+		this.deferredDoneReqs.clear();
+	}
+
+	private handleSpeechIdle() {
+		this.clearTypewriter();
+		if (this.deferredDoneReqs.size === 0) {
+			if (this.deferredFull.size > 0) this.speechIdlePending = true;
+			return;
+		}
+		this.flushDeferred();
+	}
+
 	private finishInterrupted(interrupted: boolean) {
+		this.clearTypewriter();
+		this.deferredFull.clear();
+		this.deferredDoneReqs.clear();
+		this.activeSpeechId = null;
+		this.speechIdlePending = false;
 		this.messages = this.messages.map((m) => {
 			if (!m.pending) return m;
 			if (m.role === 'assistant' && interrupted) {
@@ -116,6 +303,13 @@ class ChatStore {
 
 	// stream_reset 不帶 request_id；lane 串行處理，故套用到最後一個仍在串流的回覆
 	private dropStreamTail(discard: number) {
+		if (this.deferDisplay && this.activeSpeechId) {
+			const full = this.deferredFull.get(this.activeSpeechId);
+			if (full !== undefined) {
+				this.deferredFull.set(this.activeSpeechId, dropTail(full, discard));
+			}
+			return;
+		}
 		for (let i = this.messages.length - 1; i >= 0; i--) {
 			const m = this.messages[i];
 			if (m.role === 'assistant' && m.pending) {
@@ -126,11 +320,22 @@ class ChatStore {
 	}
 
 	private finalizePendingAsstSegments() {
+		this.flushTypewriter();
 		// Mark any pending assistant segment as complete (so next chunks open a new one).
 		for (const [reqId, seg] of this.asstSegment) {
 			const aid = `${reqId}-a${seg}`;
+			const deferred = this.deferredFull.get(aid);
 			const idx = this.messages.findIndex((m) => m.id === aid);
-			if (idx !== -1) {
+			if (deferred !== undefined) {
+				if (idx !== -1) {
+					const entry = this.messages[idx] as ChatEntry;
+					this.messages[idx] = { ...entry, content: deferred, pending: false };
+				} else if (deferred.length > 0) {
+					this.messages.push({ id: aid, role: 'assistant', content: deferred, pending: false });
+				}
+				this.deferredFull.delete(aid);
+				if (this.activeSpeechId === aid) this.activeSpeechId = null;
+			} else if (idx !== -1) {
 				const entry = this.messages[idx] as ChatEntry;
 				if (entry.content.length === 0) {
 					this.messages.splice(idx, 1);
