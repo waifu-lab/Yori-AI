@@ -10,6 +10,11 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--settings-outline-rounded]'
 	},
 	{
+		href: '/settings/characters',
+		label: '角色',
+		icon: 'icon-[material-symbols--id-card-outline-rounded]'
+	},
+	{
 		href: '/settings/ai',
 		label: 'AI 模型',
 		icon: 'icon-[material-symbols--smart-toy-outline-rounded]'

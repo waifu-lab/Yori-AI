@@ -12,6 +12,7 @@ export { default as Range } from './atoms/Range.svelte';
 export { default as Select } from './atoms/Select.svelte';
 export { default as Field } from './atoms/Field.svelte';
 export { default as Badge } from './atoms/Badge.svelte';
+export { default as TagInput } from './atoms/TagInput.svelte';
 
 // Molecules
 export { default as Sidebar } from './molecules/Sidebar.svelte';
@@ -26,6 +27,7 @@ export { default as ConversationList } from './molecules/ConversationList.svelte
 export { default as ToolPanel } from './molecules/ToolPanel.svelte';
 export { default as GalDialogue } from './molecules/GalDialogue.svelte';
 export * as Chat from './molecules/chat/index.js';
+export * as Character from './molecules/character/index.js';
 export * as Setting from './molecules/setting/index.js';
 
 // Layouts

@@ -17,8 +17,8 @@ export function onStopped(cb: (msg: StoppedMessage) => void): Promise<UnlistenFn
 	return listen<StoppedMessage>('chat-stopped', (e) => cb(e.payload));
 }
 
-export function sendChat(content: string, live2d?: boolean, attachments?: Attachment[]): Promise<string> {
-	return invoke<string>('backend_send_chat', { content, live2d, attachments });
+export function sendChat(content: string, live2d?: boolean, attachments?: Attachment[], greeting?: number): Promise<string> {
+	return invoke<string>('backend_send_chat', { content, live2d, attachments, greeting });
 }
 
 export function sendVoice(audioB64: string): Promise<string> {

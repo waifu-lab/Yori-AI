@@ -4,11 +4,27 @@
 	import { emit } from '@tauri-apps/api/event';
 	import { AppShell, Chat, ConversationList, ToolPanel } from '@waifu/ui';
 	import { chatHttpStore } from '$lib/stores/chatHttp.svelte';
-	import { decideApproval } from '$lib/backend/http';
+	import { decideApproval, getActiveCharacter, getCharacterGreetings } from '$lib/backend/http';
+	import type { CharacterDetail } from '$lib/backend/types';
 	import { filesToAttachments } from '$lib/backend/attachments';
 
 	let inputValue = $state('');
 	let toolPanelOpen = $state(false);
+	let activeCharacter = $state<CharacterDetail | null>(null);
+	let greetingIndex = $state(0);
+	let characterError = $state<string | null>(null);
+
+	const greetings = $derived(getCharacterGreetings(activeCharacter));
+
+	async function loadActiveCharacter() {
+		characterError = null;
+		try {
+			activeCharacter = await getActiveCharacter();
+			greetingIndex = 0;
+		} catch (e) {
+			characterError = String(e);
+		}
+	}
 
 	function reportActivity() {
 		emit('user-activity').catch(() => {});
@@ -16,6 +32,7 @@
 
 	onMount(() => {
 		chatHttpStore.loadConversations();
+		void loadActiveCharacter();
 		window.addEventListener('keydown', reportActivity);
 		window.addEventListener('mousedown', reportActivity);
 	});
@@ -29,7 +46,10 @@
 		if ((!value.trim() && !files?.length) || chatHttpStore.sending) return;
 		reportActivity();
 		const attachments = files?.length ? await filesToAttachments(files) : undefined;
-		await chatHttpStore.send(value.trim(), attachments);
+		const isFirst = chatHttpStore.messages.length === 0 && greetings.length > 0;
+		const greeting = isFirst ? greetingIndex : undefined;
+		const greetingText = isFirst ? greetings[greetingIndex] : undefined;
+		await chatHttpStore.send(value.trim(), attachments, greeting, greetingText);
 	}
 
 	async function handleApprovalDecide(id: string, actionHash: string, approve: boolean) {
@@ -39,6 +59,7 @@
 
 	function handleNewConversation() {
 		chatHttpStore.newConversation();
+		void loadActiveCharacter();
 	}
 
 	const conversations = $derived(
@@ -63,7 +84,7 @@
 	</AppShell.Sidebar>
 
 	<AppShell.Content>
-		<Chat.Layout hasMessages={chatHttpStore.messages.length > 0}>
+		<Chat.Layout hasMessages={chatHttpStore.messages.length > 0 || greetings.length > 0 || characterError !== null}>
 			{#snippet header()}
 				<div class="flex w-full items-center justify-end">
 					<button
@@ -87,6 +108,12 @@
 			{/snippet}
 
 			{#snippet messages()}
+				{#if characterError}
+					<p class="text-danger text-xs">{characterError}</p>
+				{/if}
+				{#if chatHttpStore.messages.length === 0 && greetings.length > 0}
+					<Chat.GreetingSwipe {greetings} bind:index={greetingIndex} />
+				{/if}
 				{#each chatHttpStore.messages as msg (msg.id)}
 					{#if msg.role === 'user'}
 						<div class="flex justify-end">

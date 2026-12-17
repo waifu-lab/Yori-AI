@@ -181,6 +181,10 @@ class ChatStore {
 		this.inflight = [];
 	}
 
+	addGreetingMessage(content: string) {
+		this.messages.push({ id: crypto.randomUUID(), role: 'assistant', content, pending: false });
+	}
+
 	addUserMessage(requestId: string, content: string, attachments?: ChatEntry['attachments']) {
 		this.messages.push({ id: requestId, role: 'user', content, pending: false, attachments });
 		if (!this.inflight.includes(requestId)) this.inflight = [...this.inflight, requestId];

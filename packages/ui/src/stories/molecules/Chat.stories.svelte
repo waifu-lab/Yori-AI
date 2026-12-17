@@ -16,6 +16,13 @@
 		{ value: 'claude-haiku', label: 'Claude Haiku 4.5' },
 		{ value: 'gpt-4o', label: 'GPT-4o' }
 	];
+
+	let greetingIndex = $state(0);
+	const sampleGreetings = [
+		'嗨 User！今天想聊什麼呢？',
+		'歡迎回來，User！剛剛我正在整理筆記呢。',
+		'午安 User，需要我幫你處理什麼任務嗎？'
+	];
 </script>
 
 <Story name="AI Bubble — Default" asChild>
@@ -156,6 +163,7 @@ Let me know if you need more details.`}
 			status="approved"
 			expiresAt={Math.floor(Date.now() / 1000) + 120}
 			running
+			onDecide={async () => {}}
 		/>
 	</div>
 </Story>
@@ -169,6 +177,7 @@ Let me know if you need more details.`}
 			status="approved"
 			expiresAt={Math.floor(Date.now() / 1000) + 120}
 			result={{ stdout: 'On branch main\nnothing to commit, working tree clean\n', exit_code: 0 }}
+			onDecide={async () => {}}
 		/>
 	</div>
 </Story>
@@ -180,7 +189,14 @@ Let me know if you need more details.`}
 			args={{ command: 'rm -rf /tmp/demo' }}
 			status="rejected"
 			expiresAt={Math.floor(Date.now() / 1000) + 120}
+			onDecide={async () => {}}
 		/>
+	</div>
+</Story>
+
+<Story name="Greeting Swipe" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.GreetingSwipe greetings={sampleGreetings} bind:index={greetingIndex} />
 	</div>
 </Story>
 

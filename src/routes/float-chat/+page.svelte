@@ -4,11 +4,27 @@
 	import { FloatingChatLayout, Chat } from '@waifu/ui';
 	import { chatStore } from '$lib/stores/chat.svelte';
 	import { sendChat, sendStop } from '$lib/backend/ws';
-	import { decideApproval } from '$lib/backend/http';
+	import { decideApproval, getActiveCharacter, getCharacterGreetings } from '$lib/backend/http';
+	import type { CharacterDetail } from '$lib/backend/types';
 	import { filesToAttachments } from '$lib/backend/attachments';
 
 	let inputValue = $state('');
 	let sending = $state(false);
+	let activeCharacter = $state<CharacterDetail | null>(null);
+	let greetingIndex = $state(0);
+	let characterError = $state<string | null>(null);
+
+	const greetings = $derived(getCharacterGreetings(activeCharacter));
+
+	async function loadActiveCharacter() {
+		characterError = null;
+		try {
+			activeCharacter = await getActiveCharacter();
+			greetingIndex = 0;
+		} catch (e) {
+			characterError = String(e);
+		}
+	}
 
 	let speaking = $state(false);
 	let unlistenSpeaking: UnlistenFn | null = null;
@@ -28,6 +44,7 @@
 
 	onMount(async () => {
 		await chatStore.init();
+		void loadActiveCharacter();
 		unlistenSpeaking = await listen<boolean>('live2d-speaking', (e) => {
 			speaking = e.payload;
 		});
@@ -60,12 +77,17 @@
 		sending = true;
 		try {
 			const attachments = files?.length ? await filesToAttachments(files) : undefined;
-			const requestId = await sendChat(value.trim(), true, attachments);
+			const isFirst = chatStore.messages.length === 0 && greetings.length > 0;
+			const greeting = isFirst ? greetingIndex : undefined;
+			const requestId = await sendChat(value.trim(), true, attachments, greeting);
 			const localAtts = attachments?.map((a) => ({
 				filename: a.filename,
 				content_type: a.content_type,
 				url: a.data ? `data:${a.content_type};base64,${a.data}` : a.url
 			}));
+			if (isFirst) {
+				chatStore.addGreetingMessage(greetings[greetingIndex]);
+			}
 			chatStore.addUserMessage(requestId, value.trim(), localAtts);
 		} finally {
 			sending = false;
@@ -87,7 +109,12 @@
 
 	{#snippet messages()}
 		<div class="space-y-4 px-4 py-4">
-			{#if chatStore.messages.length === 0}
+			{#if characterError}
+				<p class="text-danger text-xs">{characterError}</p>
+			{/if}
+			{#if chatStore.messages.length === 0 && greetings.length > 0}
+				<Chat.GreetingSwipe {greetings} bind:index={greetingIndex} />
+			{:else if chatStore.messages.length === 0}
 				<div class="text-faint flex h-32 items-center justify-center text-sm">開始對話吧</div>
 			{/if}
 			{#each chatStore.messages as msg (msg.id)}

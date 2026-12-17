@@ -62,6 +62,7 @@ pub fn backend_send_chat(
     content: String,
     live2d: Option<bool>,
     attachments: Option<Vec<Attachment>>,
+    greeting: Option<usize>,
     ws: State<BackendWs>,
     state: State<AppState>,
 ) -> Result<String, String> {
@@ -73,6 +74,7 @@ pub fn backend_send_chat(
         content,
         attachments,
         features: request_features(live2d == Some(true), &state),
+        greeting,
     }))?;
     Ok(request_id)
 }

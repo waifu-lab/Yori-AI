@@ -227,7 +227,7 @@ class ChatHttpStore {
 		}
 	}
 
-	async send(content: string, attachments?: Attachment[]) {
+	async send(content: string, attachments?: Attachment[], greeting?: number, greetingText?: string) {
 		if (this.sending) return;
 
 		if (!this.activeConversationId) {
@@ -236,6 +236,10 @@ class ChatHttpStore {
 		const convId = this.activeConversationId;
 
 		this.sending = true;
+
+		if (greetingText !== undefined) {
+			this.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: greetingText, pending: false });
+		}
 
 		const userMsgId = crypto.randomUUID();
 		this.messages.push({
@@ -338,7 +342,7 @@ class ChatHttpStore {
 					this.updateConversationTitle(evt.data.conversation_id, evt.data.title);
 				}
 			}
-		}, attachments);
+		}, attachments, greeting);
 	}
 }
 

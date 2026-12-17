@@ -49,6 +49,8 @@ pub struct ChatMsg {
     /// Frontend capability flags, see [`FEATURE_LIVE2D`] / [`FEATURE_LIPSYNC`].
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub features: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub greeting: Option<usize>,
 }
 
 /// Frontend can show emotions / play audio: backend emits emotion / audio events.

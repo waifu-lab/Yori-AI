@@ -7,6 +7,11 @@ import type {
 	AgentPayload,
 	ApprovalItem,
 	Attachment,
+	CharacterCardData,
+	CharacterDetail,
+	CharacterImportResult,
+	CharacterListItem,
+	CharacterRelationship,
 	ConfigSetResult,
 	ConfigUpdate,
 	EventMessage,
@@ -164,7 +169,8 @@ export async function streamChat(
 	content: string,
 	conversationId: string,
 	callbacks: StreamChatCallbacks,
-	attachments?: Attachment[]
+	attachments?: Attachment[],
+	greeting?: number
 ): Promise<void> {
 	const base = await getHttpBase()
 	const buf = { value: '' }
@@ -178,7 +184,8 @@ export async function streamChat(
 			{
 				conversation_id: conversationId,
 				content,
-				...(attachments?.length ? { attachments } : {})
+				...(attachments?.length ? { attachments } : {}),
+				...(greeting !== undefined ? { greeting } : {})
 			},
 			{
 				responseType: 'text',
@@ -289,17 +296,20 @@ export class HttpError extends Error {
 	}
 }
 
-async function jsonOrThrow<T>(res: Response): Promise<T> {
-	if (!res.ok) {
-		let detail = `HTTP ${res.status}`
-		try {
-			const body = await res.json()
-			if (body?.detail) detail = String(body.detail)
-		} catch {
-			// ignore
-		}
-		throw new HttpError(res.status, detail)
+async function throwIfNotOk(res: Response): Promise<void> {
+	if (res.ok) return
+	let detail = `HTTP ${res.status}`
+	try {
+		const body = await res.json()
+		if (body?.detail) detail = String(body.detail)
+	} catch {
+		// ignore
 	}
+	throw new HttpError(res.status, detail)
+}
+
+async function jsonOrThrow<T>(res: Response): Promise<T> {
+	await throwIfNotOk(res)
 	if (res.status === 204) return undefined as T
 	return res.json() as Promise<T>
 }
@@ -633,5 +643,183 @@ export async function getMood(conversationId: string): Promise<MoodState> {
 	const base = await getHttpBase()
 	return jsonOrThrow<MoodState>(
 		await fetch(`${base}/mood/${encodeURIComponent(conversationId)}`)
+	)
+}
+
+function resolveAvatarUrl(base: string, url: string | null): string | null {
+	return url === null ? null : `${base}${url}`
+}
+
+export async function listCharacters(): Promise<CharacterListItem[]> {
+	const base = await getHttpBase()
+	const items = await jsonOrThrow<CharacterListItem[]>(
+		await fetch(`${base}/characters/`)
+	)
+	return items.map((item) => ({
+		...item,
+		avatar_url: resolveAvatarUrl(base, item.avatar_url)
+	}))
+}
+
+export async function getActiveCharacter(): Promise<CharacterDetail | null> {
+	const base = await getHttpBase()
+	const detail = await jsonOrThrow<CharacterDetail | null>(
+		await fetch(`${base}/characters/active`)
+	)
+	if (detail === null) return null
+	return { ...detail, avatar_url: resolveAvatarUrl(base, detail.avatar_url) }
+}
+
+export async function getCharacter(id: string): Promise<CharacterDetail> {
+	const base = await getHttpBase()
+	const detail = await jsonOrThrow<CharacterDetail>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}`)
+	)
+	return { ...detail, avatar_url: resolveAvatarUrl(base, detail.avatar_url) }
+}
+
+export async function createCharacter(
+	card: CharacterCardData
+): Promise<CharacterDetail> {
+	const base = await getHttpBase()
+	const detail = await jsonOrThrow<CharacterDetail>(
+		await fetch(`${base}/characters/`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ card })
+		})
+	)
+	return { ...detail, avatar_url: resolveAvatarUrl(base, detail.avatar_url) }
+}
+
+export async function updateCharacter(
+	id: string,
+	card: CharacterCardData
+): Promise<CharacterDetail> {
+	const base = await getHttpBase()
+	const detail = await jsonOrThrow<CharacterDetail>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}`, {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ card })
+		})
+	)
+	return { ...detail, avatar_url: resolveAvatarUrl(base, detail.avatar_url) }
+}
+
+export async function deleteCharacter(id: string): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}`, {
+			method: 'DELETE'
+		})
+	)
+}
+
+export async function activateCharacter(id: string): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}/activate`, {
+			method: 'POST'
+		})
+	)
+}
+
+export async function deactivateCharacter(): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/characters/deactivate`, { method: 'POST' })
+	)
+}
+
+export async function uploadCharacterAvatar(
+	id: string,
+	pngBlob: Blob
+): Promise<void> {
+	const base = await getHttpBase()
+	const form = new FormData()
+	form.append('file', pngBlob, 'avatar.png')
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}/avatar`, {
+			method: 'PUT',
+			body: form
+		})
+	)
+}
+
+export async function exportCharacter(
+	id: string,
+	format: 'png' | 'json',
+	filename: string
+): Promise<void> {
+	const base = await getHttpBase()
+	const res = await fetch(
+		`${base}/characters/${encodeURIComponent(id)}/export?format=${format}`
+	)
+	await throwIfNotOk(res)
+	const blob = await res.blob()
+	const url = URL.createObjectURL(blob)
+	const a = document.createElement('a')
+	a.href = url
+	a.download = filename
+	document.body.appendChild(a)
+	a.click()
+	a.remove()
+	URL.revokeObjectURL(url)
+}
+
+export async function importCharacterCard(
+	file: File,
+	overwrite: boolean
+): Promise<CharacterImportResult> {
+	const base = await getHttpBase()
+	const form = new FormData()
+	form.append('file', file)
+	form.append('overwrite', String(overwrite))
+	return jsonOrThrow<CharacterImportResult>(
+		await fetch(`${base}/characters/import-card/upload`, {
+			method: 'POST',
+			body: form
+		})
+	)
+}
+
+export async function listCharacterRelationships(
+	id: string
+): Promise<CharacterRelationship[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<CharacterRelationship[]>(
+		await fetch(`${base}/characters/${encodeURIComponent(id)}/relationships`)
+	)
+}
+
+export async function updateCharacterRelationship(
+	id: string,
+	userId: string,
+	body: { display_name?: string; notes?: string }
+): Promise<CharacterRelationship> {
+	const base = await getHttpBase()
+	return jsonOrThrow<CharacterRelationship>(
+		await fetch(
+			`${base}/characters/${encodeURIComponent(id)}/relationships/${encodeURIComponent(userId)}`,
+			{
+				method: 'PUT',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body)
+			}
+		)
+	)
+}
+
+export function getCharacterGreetings(
+	character: CharacterDetail | null
+): string[] {
+	if (character === null) return []
+	const { first_mes, alternate_greetings } = character.card
+	if (!first_mes && alternate_greetings.length === 0) return []
+	return [first_mes, ...alternate_greetings].map((text) =>
+		text
+			.replace(/\{\{char\}\}/gi, character.name)
+			.replace(/\{\{user\}\}/gi, 'User')
 	)
 }

@@ -171,6 +171,7 @@ export interface ChatMessage {
 	content: string;
 	attachments?: Attachment[];
 	features?: Feature[];
+	greeting?: number;
 }
 
 export interface VoiceMessage {
@@ -542,4 +543,77 @@ export interface StatusData {
 		stt_enabled: boolean;
 		tts_enabled: boolean;
 	};
+}
+
+export interface CharacterBookEntry {
+	id?: number;
+	name?: string;
+	comment?: string;
+	keys: string[];
+	secondary_keys: string[];
+	content: string;
+	enabled: boolean;
+	constant: boolean;
+	selective: boolean;
+	insertion_order: number;
+	case_sensitive: boolean;
+	position: 'before_char' | 'after_char';
+}
+
+export interface CharacterBook {
+	name?: string;
+	scan_depth?: number;
+	token_budget?: number;
+	recursive_scanning?: boolean;
+	entries: CharacterBookEntry[];
+}
+
+export interface CharacterCardData {
+	name: string;
+	description: string;
+	personality: string;
+	scenario: string;
+	first_mes: string;
+	mes_example: string;
+	creator_notes: string;
+	system_prompt: string;
+	post_history_instructions: string;
+	alternate_greetings: string[];
+	tags: string[];
+	creator: string;
+	character_version: string;
+	character_book: CharacterBook | null;
+	extensions: Record<string, unknown>;
+}
+
+export interface CharacterListItem {
+	id: string;
+	name: string;
+	avatar_url: string | null;
+	tags: string[];
+	creator: string;
+	character_version: string;
+	description_preview: string;
+	active: boolean;
+}
+
+export interface CharacterDetail {
+	id: string;
+	name: string;
+	avatar_url: string | null;
+	active: boolean;
+	card: CharacterCardData;
+}
+
+export interface CharacterImportResult {
+	id: string;
+	name: string;
+	status: 'created' | 'updated' | 'skipped';
+}
+
+export interface CharacterRelationship {
+	user_id: string;
+	display_name: string;
+	notes: string;
+	[key: string]: unknown;
 }

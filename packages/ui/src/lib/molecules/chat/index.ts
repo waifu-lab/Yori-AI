@@ -7,6 +7,7 @@ export { default as Input } from './ChatInput.svelte';
 export { default as AiResult } from './AiResult.svelte';
 export { default as ApprovalCard } from './ApprovalCard.svelte';
 export { default as DelegateStatus } from './DelegateStatus.svelte';
+export { default as GreetingSwipe } from './GreetingSwipe.svelte';
 export { default as ToolCall } from './ToolCall.svelte';
 export { default as UserBubble } from './UserBubble.svelte';
 export { default as SmartInput } from './SmartInput.svelte';
