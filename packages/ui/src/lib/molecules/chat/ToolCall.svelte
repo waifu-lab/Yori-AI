@@ -1,8 +1,11 @@
 <script lang="ts">
+	import Badge from '../../atoms/Badge.svelte';
+
 	type Status = 'running' | 'success' | 'error';
 
 	interface Props {
 		name: string;
+		agent?: string;
 		status?: Status;
 		args?: string | Record<string, unknown> | null;
 		result?: unknown;
@@ -13,6 +16,7 @@
 
 	let {
 		name,
+		agent = undefined,
 		status = 'running',
 		args = null,
 		result = undefined,
@@ -75,6 +79,9 @@
 			{/if}
 		</span>
 
+		{#if agent}
+			<Badge variant="muted">{agent}</Badge>
+		{/if}
 		<span class="font-mono text-xs">{name}</span>
 
 		<svg

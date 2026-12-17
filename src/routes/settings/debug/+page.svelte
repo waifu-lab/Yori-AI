@@ -1,7 +1,49 @@
 <script lang="ts">
 	import { onMount, onDestroy } from 'svelte';
 	import { listen, emit, type UnlistenFn } from '@tauri-apps/api/event';
-	import { Setting } from '@waifu/ui';
+	import { Badge, Button, Input, Select, Setting } from '@waifu/ui';
+	import { getMood, listConversations, type ConversationItem } from '$lib/backend/http';
+	import type { MoodState } from '$lib/backend/types';
+
+	let moodConversations = $state<ConversationItem[]>([]);
+	let moodConversationId = $state('');
+	let mood = $state<MoodState | null>(null);
+	let moodLoading = $state(false);
+	let moodError = $state<string | null>(null);
+
+	const moodConversationOptions = $derived(
+		moodConversations.map((c) => ({
+			value: c.id,
+			label: c.title ? `${c.title} (${c.id.slice(0, 8)})` : c.id
+		}))
+	);
+
+	async function loadMood(id: string) {
+		const target = id.trim();
+		if (!target) return;
+		moodLoading = true;
+		moodError = null;
+		try {
+			mood = await getMood(target);
+		} catch (e) {
+			mood = null;
+			moodError = String(e);
+		} finally {
+			moodLoading = false;
+		}
+	}
+
+	async function loadMoodConversations() {
+		try {
+			moodConversations = await listConversations(50);
+			if (!moodConversationId && moodConversations.length > 0) {
+				moodConversationId = moodConversations[0].id;
+				await loadMood(moodConversationId);
+			}
+		} catch (e) {
+			moodError = String(e);
+		}
+	}
 
 	let dialogueName = $state('Yori');
 	let dialogueText = $state('嗨！這是一個測試對話框。點擊可以關閉或跳過打字動畫。');
@@ -41,6 +83,7 @@
 	let unlistenLog: UnlistenFn | null = null;
 
 	onMount(async () => {
+		void loadMoodConversations();
 		unlistenVolume = await listen<number>('vad-debug-volume', (e) => {
 			db = e.payload;
 		});
@@ -56,6 +99,72 @@
 </script>
 
 <div class="flex flex-col gap-3">
+	<Setting.Card
+		title="心情狀態"
+		icon="icon-[material-symbols--sentiment-satisfied-outline-rounded]"
+		description="查詢指定對話的即時心情分數與區間（band）"
+	>
+		{#snippet control()}
+			<Button
+				variant="ghost"
+				size="sm"
+				disabled={moodLoading || !moodConversationId.trim()}
+				onclick={() => void loadMood(moodConversationId)}
+			>
+				重新整理
+			</Button>
+		{/snippet}
+
+		<div class="flex flex-col gap-2.5">
+			<div class="flex items-center gap-2">
+				{#if moodConversationOptions.length > 0}
+					<div class="w-56 shrink-0">
+						<Select
+							size="sm"
+							options={moodConversationOptions}
+							bind:value={moodConversationId}
+							onValueChange={(v) => void loadMood(v)}
+						/>
+					</div>
+				{/if}
+				<Input
+					size="sm"
+					class="min-w-0 flex-1"
+					bind:value={moodConversationId}
+					placeholder="輸入 conversation_id"
+					onkeydown={(e) => {
+						if (e.key === 'Enter') void loadMood(moodConversationId);
+					}}
+				/>
+				<Button
+					variant="primary"
+					size="sm"
+					class="shrink-0 whitespace-nowrap"
+					disabled={moodLoading || !moodConversationId.trim()}
+					onclick={() => void loadMood(moodConversationId)}
+				>
+					查詢
+				</Button>
+			</div>
+
+			{#if moodError}
+				<p class="text-danger text-xs">{moodError}</p>
+			{:else if mood}
+				<div class="flex flex-wrap items-center gap-3 text-xs">
+					<span class="text-muted-foreground">
+						分數：<strong class="text-foreground font-mono">{mood.score}</strong>
+					</span>
+					<span class="text-muted-foreground">
+						區間：<Badge variant="primary">{mood.band}</Badge>
+					</span>
+					<Badge variant={mood.awaiting_response ? 'primary' : 'muted'}>
+						{mood.awaiting_response ? '等待回應中' : '非等待回應'}
+					</Badge>
+				</div>
+			{/if}
+		</div>
+	</Setting.Card>
+
 	<Setting.Card
 		title="對話框測試"
 		icon="icon-[material-symbols--chat-bubble-outline-rounded]"

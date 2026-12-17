@@ -1,9 +1,9 @@
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { dropTail } from '$lib/backend/http';
 import { onChunk, onDone, onError, onEvent, onStopped, onTranscript } from '$lib/backend/ws';
-import type { ChatEntry, MessageEntry, ToolEntry } from '$lib/backend/types';
+import type { ApprovalRequestedEventMessage, ApprovalStatus, ChatEntry, DelegateEntry, MessageEntry, ToolEntry } from '$lib/backend/types';
 
-export type { ChatEntry, MessageEntry, ToolEntry };
+export type { ChatEntry, DelegateEntry, MessageEntry, ToolEntry };
 
 class ChatStore {
 	messages = $state<MessageEntry[]>([]);
@@ -56,13 +56,19 @@ class ChatStore {
 
 			onEvent((msg) => {
 				if (msg.event === 'tool_call') {
-					const data = msg.data as { name: string; arguments: string; id?: string };
-					this.upsertToolCall(data);
+					this.upsertToolCall(msg.data);
 				} else if (msg.event === 'tool_result') {
-					const data = msg.data as { name?: string; id?: string; result?: unknown; error?: string };
-					this.resolveToolResult(data);
+					this.resolveToolResult(msg.data);
 				} else if (msg.event === 'tool_error') {
 					this.markToolError(msg.data);
+				} else if (msg.event === 'approval_requested') {
+					this.attachApproval(msg.data);
+				} else if (msg.event === 'approval_resolved') {
+					this.resolveApproval(msg.data.id, msg.data.status);
+				} else if (msg.event === 'delegate_started') {
+					this.startDelegate(msg.data);
+				} else if (msg.event === 'delegate_finished') {
+					this.finishDelegate(msg.data);
 				} else if (msg.event === 'stream_reset') {
 					this.dropStreamTail(msg.data.discard);
 				}
@@ -119,7 +125,7 @@ class ChatStore {
 		}
 	}
 
-	private upsertToolCall(data: { name: string; arguments: string; id?: string }) {
+	private finalizePendingAsstSegments() {
 		// Mark any pending assistant segment as complete (so next chunks open a new one).
 		for (const [reqId, seg] of this.asstSegment) {
 			const aid = `${reqId}-a${seg}`;
@@ -134,11 +140,16 @@ class ChatStore {
 			}
 			this.bumpAsstSegment(reqId);
 		}
+	}
+
+	private upsertToolCall(data: { name: string; arguments: string; id?: string; agent?: string }) {
+		this.finalizePendingAsstSegments();
 		const id = data.id ?? `tool-${crypto.randomUUID()}`;
 		const entry: ToolEntry = {
 			id,
 			role: 'tool',
 			name: data.name,
+			agent: data.agent,
 			status: 'running',
 			args: data.arguments,
 			pending: true
@@ -146,7 +157,7 @@ class ChatStore {
 		this.messages.push(entry);
 	}
 
-	private resolveToolResult(data: { name?: string; id?: string; result?: unknown; error?: string }) {
+	private resolveToolResult(data: { name?: string; id?: string; result?: unknown; error?: string; agent?: string }) {
 		let idx = -1;
 		if (data.id) {
 			idx = this.messages.findIndex((m) => m.role === 'tool' && m.id === data.id);
@@ -154,7 +165,7 @@ class ChatStore {
 		if (idx === -1) {
 			for (let i = this.messages.length - 1; i >= 0; i--) {
 				const m = this.messages[i];
-				if (m.role === 'tool' && m.pending && (!data.name || m.name === data.name)) {
+				if (m.role === 'tool' && m.pending && (!data.name || m.name === data.name) && (!data.agent || m.agent === data.agent)) {
 					idx = i;
 					break;
 				}
@@ -165,6 +176,7 @@ class ChatStore {
 				id: data.id ?? `tool-${crypto.randomUUID()}`,
 				role: 'tool',
 				name: data.name ?? 'tool',
+				agent: data.agent,
 				status: data.error ? 'error' : 'success',
 				result: data.result,
 				error: data.error,
@@ -176,6 +188,7 @@ class ChatStore {
 		const error = data.error ?? prev.error;
 		this.messages[idx] = {
 			...prev,
+			agent: data.agent ?? prev.agent,
 			status: error ? 'error' : 'success',
 			result: data.result,
 			error,
@@ -184,11 +197,67 @@ class ChatStore {
 	}
 
 	// tool_error 先於 tool_result 送達；先記下錯誤，由 tool_result 結束該工具
-	private markToolError(data: { name: string; error: string }) {
+	private markToolError(data: { name: string; error: string; agent?: string }) {
 		for (let i = this.messages.length - 1; i >= 0; i--) {
 			const m = this.messages[i];
-			if (m.role === 'tool' && m.pending && m.name === data.name) {
+			if (m.role === 'tool' && m.pending && m.name === data.name && (!data.agent || m.agent === data.agent)) {
 				this.messages[i] = { ...m, error: data.error };
+				return;
+			}
+		}
+	}
+
+	private attachApproval(data: ApprovalRequestedEventMessage['data']) {
+		for (let i = this.messages.length - 1; i >= 0; i--) {
+			const m = this.messages[i];
+			if (m.role === 'tool' && m.pending && m.name === data.tool) {
+				this.messages[i] = {
+					...m,
+					args: JSON.stringify(data.arguments),
+					approval: {
+						id: data.id,
+						action_hash: data.action_hash,
+						expires_at: data.expires_at,
+						status: 'pending'
+					}
+				};
+				return;
+			}
+		}
+	}
+
+	resolveApproval(id: string, status: ApprovalStatus) {
+		for (let i = this.messages.length - 1; i >= 0; i--) {
+			const m = this.messages[i];
+			if (m.role === 'tool' && m.approval && m.approval.id === id) {
+				this.messages[i] = {
+					...m,
+					approval: { ...m.approval, status },
+					pending: status === 'pending' || status === 'approved' ? m.pending : false
+				};
+				return;
+			}
+		}
+	}
+
+	private startDelegate(data: { agent: string; task: string }) {
+		this.finalizePendingAsstSegments();
+		const entry: DelegateEntry = {
+			id: `delegate-${crypto.randomUUID()}`,
+			role: 'delegate',
+			agent: data.agent,
+			task: data.task,
+			status: 'running',
+			pending: true
+		};
+		this.messages.push(entry);
+	}
+
+	private finishDelegate(data: { agent: string; outcome: string }) {
+		for (let i = this.messages.length - 1; i >= 0; i--) {
+			const m = this.messages[i];
+			if (m.role === 'delegate' && m.pending && m.agent === data.agent) {
+				this.messages[i] = { ...m, status: 'done', outcome: data.outcome, pending: false };
 				return;
 			}
 		}

@@ -50,6 +50,21 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--auto-awesome-outline-rounded]'
 	},
 	{
+		href: '/settings/agents',
+		label: '子 Agent',
+		icon: 'icon-[material-symbols--groups-outline-rounded]'
+	},
+	{
+		href: '/settings/security',
+		label: '安全',
+		icon: 'icon-[material-symbols--shield-outline-rounded]'
+	},
+	{
+		href: '/settings/memory',
+		label: '記憶',
+		icon: 'icon-[material-symbols--psychology-outline-rounded]'
+	},
+	{
 		href: '/settings/appearance',
 		label: '外觀',
 		icon: 'icon-[material-symbols--palette-outline]'

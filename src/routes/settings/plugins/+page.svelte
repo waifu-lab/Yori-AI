@@ -120,16 +120,25 @@
 			title={item.name + (item.version ? ` v${item.version}` : '')}
 			description={item.description ?? ''}
 			icon="icon-[material-symbols--extension-outline-rounded]"
+			variant={item.state === 'error' ? 'danger' : 'default'}
 		>
 			{#snippet control()}
 				<div class="flex items-center gap-2">
-					<Badge variant={item.enabled ? 'primary' : 'muted'}>{item.enabled ? '啟用' : '停用'}</Badge>
-					<Button variant="ghost" onclick={() => toggle(item)}>
-						{item.enabled ? '停用' : '啟用'}
-					</Button>
+					{#if item.state === 'error'}
+						<Badge variant="danger">錯誤</Badge>
+					{:else}
+						<Badge variant={item.enabled ? 'primary' : 'muted'}>{item.enabled ? '啟用' : '停用'}</Badge>
+						<Button variant="ghost" onclick={() => toggle(item)}>
+							{item.enabled ? '停用' : '啟用'}
+						</Button>
+					{/if}
 					<Button variant="danger" onclick={() => uninstall(item)}>解除安裝</Button>
 				</div>
 			{/snippet}
+
+			{#if item.state === 'error' && item.error}
+				<p class="text-danger text-xs">{item.error}</p>
+			{/if}
 		</Setting.Card>
 	{/each}
 

@@ -9,13 +9,30 @@ import {
 	requiredString
 } from '$lib/backend/config'
 import { batchUpdateConfig, getAllConfig, getStatus } from '$lib/backend/http'
-import type { GatewayConfig } from '$lib/backend/types'
-
-type StatusData = Record<string, unknown>
+import type { GatewayAdapterStatus, GatewayConfig, StatusData } from '$lib/backend/types'
 
 let status = $state<StatusData | null>(null)
 let statusError = $state<string | null>(null)
 let statusLoading = $state(true)
+
+function formatUptime(totalSeconds: number): string {
+	const hours = Math.floor(totalSeconds / 3600)
+	const minutes = Math.floor((totalSeconds % 3600) / 60)
+	const seconds = totalSeconds % 60
+	if (hours > 0) return `${hours} 時 ${minutes} 分 ${seconds} 秒`
+	if (minutes > 0) return `${minutes} 分 ${seconds} 秒`
+	return `${seconds} 秒`
+}
+
+function adapterBadge(adapter: GatewayAdapterStatus): {
+	label: string
+	variant: 'primary' | 'danger' | 'muted'
+} {
+	if (!adapter.enabled) return { label: `${adapter.name}：停用`, variant: 'muted' }
+	if (!adapter.registered) return { label: `${adapter.name}：未註冊`, variant: 'danger' }
+	if (!adapter.configured) return { label: `${adapter.name}：未設定`, variant: 'danger' }
+	return { label: `${adapter.name}：啟用`, variant: 'primary' }
+}
 
 let gateway = $state<GatewayConfig>({ ...defaultGatewayConfig })
 let gatewayLoading = $state(true)
@@ -118,21 +135,77 @@ onMount(() => {
 		{:else if statusError}
 			<p class="text-danger text-xs">無法取得狀態：{statusError}</p>
 		{:else if status}
-			<div class="flex flex-col gap-1.5">
-				{#each Object.entries(status) as [key, value]}
-					<div class="flex items-center justify-between gap-2">
-						<span class="text-muted-foreground text-xs">{key}</span>
-						<Badge
-							variant={value === true || value === 'ok' || value === 'running'
-								? 'primary'
-								: value === false || value === 'error'
-									? 'danger'
-									: 'muted'}
-						>
-							{String(value)}
+			<div class="flex flex-col gap-2 text-xs">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">運行時間</span>
+					<span class="text-foreground font-mono">{formatUptime(status.uptime_seconds)}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">連線數</span>
+					<span class="text-foreground font-mono">{status.active_sessions}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">對話數</span>
+					<span class="text-foreground font-mono">{status.active_conversations}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">角色</span>
+					<span class="text-foreground">{status.character ?? '無'}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">模型</span>
+					<span class="text-foreground font-mono">{status.provider.model ?? '未設定'}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">Base URL</span>
+					<span class="text-foreground max-w-[65%] truncate font-mono" title={status.provider.base_url ?? ''}>
+						{status.provider.base_url ?? '預設'}
+					</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">Gateway</span>
+					<span class="text-foreground font-mono">{status.gateway.host}:{status.gateway.port}</span>
+				</div>
+				<div class="flex items-start justify-between gap-2">
+					<span class="text-muted-foreground shrink-0 pt-0.5">Adapters</span>
+					<div class="flex flex-wrap justify-end gap-1.5">
+						{#if status.gateway.adapters.length === 0}
+							<span class="text-muted-foreground">無</span>
+						{:else}
+							{#each status.gateway.adapters as adapter (adapter.name)}
+								{@const info = adapterBadge(adapter)}
+								<Badge variant={info.variant}>{info.label}</Badge>
+							{/each}
+						{/if}
+					</div>
+				</div>
+				<div class="flex items-start justify-between gap-2">
+					<span class="text-muted-foreground shrink-0 pt-0.5">外掛</span>
+					<div class="flex flex-wrap justify-end gap-1.5">
+						{#if status.plugins_loaded.length === 0}
+							<span class="text-muted-foreground">無</span>
+						{:else}
+							{#each status.plugins_loaded as name (name)}
+								<Badge variant="muted">{name}</Badge>
+							{/each}
+						{/if}
+					</div>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">MCP</span>
+					<span class="text-foreground font-mono">{status.mcp_servers.length}</span>
+				</div>
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">語音</span>
+					<div class="flex items-center gap-1.5">
+						<Badge variant={status.voice.stt_enabled ? 'primary' : 'muted'}>
+							STT：{status.voice.stt_enabled ? '啟用' : '停用'}
+						</Badge>
+						<Badge variant={status.voice.tts_enabled ? 'primary' : 'muted'}>
+							TTS：{status.voice.tts_enabled ? '啟用' : '停用'}
 						</Badge>
 					</div>
-				{/each}
+				</div>
 			</div>
 		{/if}
 	</Setting.Card>

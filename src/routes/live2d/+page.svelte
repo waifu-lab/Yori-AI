@@ -2,17 +2,23 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWindow, PhysicalPosition, Window } from '@tauri-apps/api/window';
-	import { GalDialogue } from '@waifu/ui';
+	import { Chat, GalDialogue } from '@waifu/ui';
 	import {
+		isBackendConnected,
 		onChunk,
+		onConnected,
+		onDisconnected,
 		onDone,
 		onEvent,
 		onStopped,
 		onStopRequested,
+		onTranscript,
 		sendLive2dSync,
 		sendStop,
 		sendUserEvent
 	} from '$lib/backend/ws';
+	import { decideApproval } from '$lib/backend/http';
+	import type { ApprovalItem, ApprovalStatus } from '$lib/backend/types';
 	import {
 		getCurrentModelUrl,
 		getLive2dTransform,
@@ -121,6 +127,33 @@
 	let dialogueName = $state('');
 	let dialogueText = $state('');
 
+	let approvals = $state<ApprovalItem[]>([]);
+	let wsConnected = false;
+	let lastInputAt = Date.now();
+	let lastCursorX: number | null = null;
+	let lastCursorY: number | null = null;
+	let idleReportTimer: ReturnType<typeof setInterval> | null = null;
+	let unlistenActivity: UnlistenFn[] = [];
+
+	function markUserInput() {
+		lastInputAt = Date.now();
+	}
+
+	function resolveApproval(id: string, status: ApprovalStatus) {
+		const idx = approvals.findIndex((a) => a.id === id);
+		if (idx === -1) return;
+		approvals[idx] = { ...approvals[idx], status };
+	}
+
+	async function handleApprovalDecide(id: string, actionHash: string, approve: boolean) {
+		const updated = await decideApproval(id, approve, actionHash);
+		resolveApproval(updated.id, updated.status);
+	}
+
+	function dismissApproval(id: string) {
+		approvals = approvals.filter((a) => a.id !== id);
+	}
+
 	function openSettings() {
 		openSettingsWindow().catch(console.error);
 	}
@@ -219,7 +252,37 @@
 
 		unlistenCursor = await listen<{ x: number; y: number }>('cursor-pos', (event) => {
 			setFocus(event.payload.x, event.payload.y);
+			if (lastCursorX !== event.payload.x || lastCursorY !== event.payload.y) {
+				lastCursorX = event.payload.x;
+				lastCursorY = event.payload.y;
+				markUserInput();
+			}
 		});
+
+		wsConnected = await isBackendConnected();
+		unlistenActivity = await Promise.all([
+			onConnected(() => {
+				wsConnected = true;
+			}),
+			onDisconnected(() => {
+				wsConnected = false;
+			}),
+			onTranscript(() => {
+				markUserInput();
+			}),
+			listen('user-activity', () => {
+				markUserInput();
+			})
+		]);
+
+		window.addEventListener('keydown', markUserInput);
+		window.addEventListener('mousedown', markUserInput);
+		window.addEventListener('mousemove', markUserInput);
+		idleReportTimer = setInterval(() => {
+			if (!wsConnected) return;
+			const idleSeconds = Math.floor((Date.now() - lastInputAt) / 1000);
+			sendUserEvent('idle', { idle_seconds: idleSeconds }).catch(console.warn);
+		}, 60_000);
 
 		onSpeakingChange((value) => {
 			speaking = value;
@@ -268,6 +331,17 @@
 				dialogueName = msg.data.name ?? '';
 				dialogueText = msg.data.text;
 				dialogueOpen = true;
+			} else if (msg.event === 'approval_requested') {
+				approvals.push({
+					id: msg.data.id,
+					tool: msg.data.tool,
+					arguments: msg.data.arguments,
+					action_hash: msg.data.action_hash,
+					expires_at: msg.data.expires_at,
+					status: 'pending'
+				});
+			} else if (msg.event === 'approval_resolved') {
+				resolveApproval(msg.data.id, msg.data.status);
 			}
 		});
 
@@ -281,6 +355,7 @@
 					import('@tauri-apps/api/event').then(({ emit }) => emit('user-idle-forward', {})).catch(() => {});
 				}).then(fn => { unlistenIdleEvt = fn; }),
 				listen('user-active', () => {
+					markUserInput();
 					import('@tauri-apps/api/event').then(({ emit }) => emit('user-active-forward', {})).catch(() => {});
 				}).then(fn => { unlistenActiveEvt = fn; }),
 				listen<{ name?: string; text: string }>('show-dialogue', (e) => {
@@ -308,8 +383,13 @@
 		unlistenIdle?.();
 		unlistenTransform?.();
 		for (const fn of unlistenStop) fn();
+		for (const fn of unlistenActivity) fn();
+		if (idleReportTimer !== null) clearInterval(idleReportTimer);
 		finishStopping();
 		onSpeakingChange(null);
+		window.removeEventListener('keydown', markUserInput);
+		window.removeEventListener('mousedown', markUserInput);
+		window.removeEventListener('mousemove', markUserInput);
 		window.removeEventListener('mousemove', handlePetMove);
 		vadStore.stop();
 		destroyApp();
@@ -321,6 +401,31 @@
 <div style="--gal-right-offset: 48px">
 	<GalDialogue bind:open={dialogueOpen} name={dialogueName} text={dialogueText} />
 </div>
+
+{#if approvals.length > 0}
+	<section class="approval-overlay">
+		{#each approvals as approval (approval.id)}
+			<article class="approval-item">
+				<Chat.ApprovalCard
+					tool={approval.tool}
+					args={approval.arguments}
+					status={approval.status}
+					expiresAt={approval.expires_at}
+					onDecide={(approve) => handleApprovalDecide(approval.id, approval.action_hash, approve)}
+				/>
+				{#if approval.status !== 'pending'}
+					<button
+						type="button"
+						class="dismiss-btn"
+						onclick={() => dismissApproval(approval.id)}
+					>
+						關閉
+					</button>
+				{/if}
+			</article>
+		{/each}
+	</section>
+{/if}
 
 <aside class="sidebar">
 	<button class="icon-btn drag-btn" title="拖動視窗" onmousedown={onDragMouseDown} style="margin-top: auto;">
@@ -437,5 +542,35 @@
 
 	.drag-btn:active {
 		cursor: grabbing;
+	}
+
+	.approval-overlay {
+		position: fixed;
+		left: 12px;
+		right: 56px;
+		bottom: 12px;
+		z-index: 20;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+		max-height: 75vh;
+		overflow-y: auto;
+	}
+
+	.approval-item {
+		position: relative;
+	}
+
+	.dismiss-btn {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		border: none;
+		border-radius: 4px;
+		padding: 2px 6px;
+		font-size: 11px;
+		background: rgba(0, 0, 0, 0.35);
+		color: #fff;
+		cursor: pointer;
 	}
 </style>

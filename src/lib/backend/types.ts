@@ -241,19 +241,54 @@ export interface LipsyncEventMessage {
 export interface ToolCallEventMessage {
 	type: 'event';
 	event: 'tool_call';
-	data: { name: string; arguments: string; id?: string };
+	data: { name: string; arguments: string; id?: string; agent?: string };
 }
 
 export interface ToolResultEventMessage {
 	type: 'event';
 	event: 'tool_result';
-	data: { name?: string; id?: string; result?: unknown; error?: string };
+	data: { name?: string; id?: string; result?: unknown; error?: string; agent?: string };
 }
 
 export interface ToolErrorEventMessage {
 	type: 'event';
 	event: 'tool_error';
-	data: { name: string; error: string };
+	data: { name: string; error: string; agent?: string };
+}
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled';
+
+export interface ApprovalRequestedEventMessage {
+	type: 'event';
+	event: 'approval_requested';
+	data: {
+		id: string;
+		tool: string;
+		arguments: Record<string, unknown>;
+		action_hash: string;
+		expires_at: number;
+	};
+}
+
+export interface ApprovalResolvedEventMessage {
+	type: 'event';
+	event: 'approval_resolved';
+	data: {
+		id: string;
+		status: Exclude<ApprovalStatus, 'pending'>;
+	};
+}
+
+export interface DelegateStartedEventMessage {
+	type: 'event';
+	event: 'delegate_started';
+	data: { agent: string; task: string };
+}
+
+export interface DelegateFinishedEventMessage {
+	type: 'event';
+	event: 'delegate_finished';
+	data: { agent: string; outcome: string };
 }
 
 /** 串流中斷後重跑該輪：從目前輸出尾端丟棄 discard 個字元 */
@@ -282,6 +317,10 @@ export type EventMessage =
 	| ToolCallEventMessage
 	| ToolResultEventMessage
 	| ToolErrorEventMessage
+	| ApprovalRequestedEventMessage
+	| ApprovalResolvedEventMessage
+	| DelegateStartedEventMessage
+	| DelegateFinishedEventMessage
 	| StreamResetEventMessage
 	| DialogueEventMessage
 	| TitleUpdateEventMessage;
@@ -319,15 +358,174 @@ export interface ChatEntry {
 	attachments?: Attachment[];
 }
 
+export interface ToolApproval {
+	id: string;
+	action_hash: string;
+	expires_at: number;
+	status: ApprovalStatus;
+}
+
 export interface ToolEntry {
 	id: string;
 	role: 'tool';
 	name: string;
+	agent?: string;
 	status: 'running' | 'success' | 'error';
 	args?: string;
 	result?: unknown;
 	error?: string;
+	approval?: ToolApproval;
 	pending: boolean;
 }
 
-export type MessageEntry = ChatEntry | ToolEntry;
+export interface DelegateEntry {
+	id: string;
+	role: 'delegate';
+	agent: string;
+	task: string;
+	outcome?: string;
+	status: 'running' | 'done';
+	pending: boolean;
+}
+
+export type MessageEntry = ChatEntry | ToolEntry | DelegateEntry;
+
+export interface ToolInfo {
+	name: string;
+	description: string;
+	parameters: Record<string, unknown>;
+}
+
+export interface ApprovalItem {
+	id: string;
+	tool: string;
+	arguments: Record<string, unknown>;
+	action_hash: string;
+	expires_at: number;
+	status: ApprovalStatus;
+	conversation_id?: string;
+}
+
+export type AgentModel = 'main' | 'utility';
+
+export interface AgentPayload {
+	description: string;
+	model: AgentModel;
+	tools: string[];
+	max_iterations: number;
+	verifier: string | null;
+	prompt: string;
+}
+
+export interface AgentItem extends AgentPayload {
+	name: string;
+}
+
+export interface AdminState {
+	paused: boolean;
+}
+
+export interface ToolCallAuditItem {
+	request_id: string;
+	conversation_id: string;
+	tool: string;
+	args_sha256: string;
+	decision: string;
+	approval_id: string | null;
+	latency_ms: number;
+	error: string | null;
+	created_at: string;
+}
+
+export interface MemoryInfo {
+	backend: string;
+	[key: string]: unknown;
+}
+
+export interface MemoryFact {
+	id: string;
+	subject: string;
+	predicate: string;
+	object: string;
+	description: string;
+	status: string;
+	confidence: number;
+	created_at?: string;
+	updated_at?: string;
+}
+
+export interface MemoryFactsResponse {
+	facts: MemoryFact[];
+}
+
+export interface MemoryConflict {
+	id?: string;
+	subject?: string;
+	predicate?: string;
+	facts?: MemoryFact[];
+	description?: string;
+	[key: string]: unknown;
+}
+
+export interface MemoryFactHistoryEntry {
+	id?: string;
+	fact_id?: string;
+	action?: string;
+	status?: string;
+	subject?: string;
+	predicate?: string;
+	object?: string;
+	description?: string;
+	confidence?: number;
+	timestamp?: string;
+	created_at?: string;
+	[key: string]: unknown;
+}
+
+export interface MoodState {
+	conversation_id: string;
+	score: number;
+	band: string;
+	awaiting_response: boolean;
+}
+
+export interface PluginItem {
+	name: string;
+	version?: string;
+	description?: string;
+	enabled?: boolean;
+	state?: string;
+	error?: string;
+	config?: Record<string, unknown>;
+	[key: string]: unknown;
+}
+
+export interface GatewayAdapterStatus {
+	name: string;
+	enabled: boolean;
+	configured: boolean;
+	registered: boolean;
+}
+
+export interface StatusData {
+	uptime_seconds: number;
+	active_sessions: number;
+	active_conversations: number;
+	plugins_loaded: string[];
+	mcp_servers: { name: string; enabled: boolean }[];
+	character: string | null;
+	provider: {
+		model: string | null;
+		base_url: string | null;
+	};
+	gateway: {
+		host: string | null;
+		port: number | null;
+		adapters: GatewayAdapterStatus[];
+	};
+	voice: {
+		enabled: boolean;
+		stt_enabled: boolean;
+		tts_enabled: boolean;
+	};
+}

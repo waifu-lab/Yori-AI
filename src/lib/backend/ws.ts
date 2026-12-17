@@ -61,6 +61,10 @@ export function sendUserEvent(name: string, data?: Record<string, unknown>): Pro
 	return invoke('backend_send_user_event', { name, data: data ?? null });
 }
 
+export function isBackendConnected(): Promise<boolean> {
+	return invoke<boolean>('backend_status');
+}
+
 export function onLive2dSyncAck(cb: (msg: Live2dSyncAckMessage) => void): Promise<UnlistenFn> {
 	return listen<Live2dSyncAckMessage>('backend-live2dsync-ack', (e) => cb(e.payload));
 }

@@ -4,6 +4,7 @@
 	import { FloatingChatLayout, Chat } from '@waifu/ui';
 	import { chatStore } from '$lib/stores/chat.svelte';
 	import { sendChat, sendStop } from '$lib/backend/ws';
+	import { decideApproval } from '$lib/backend/http';
 	import { filesToAttachments } from '$lib/backend/attachments';
 
 	let inputValue = $state('');
@@ -12,6 +13,10 @@
 	let speaking = $state(false);
 	let unlistenSpeaking: UnlistenFn | null = null;
 
+
+	function reportActivity() {
+		emit('user-activity').catch(() => {});
+	}
 
 	function reportVisible(visible: boolean) {
 		emit('float-chat-visible', visible).catch(() => {});
@@ -27,14 +32,23 @@
 			speaking = e.payload;
 		});
 		document.addEventListener('visibilitychange', onVisibilityChange);
+		window.addEventListener('keydown', reportActivity);
+		window.addEventListener('mousedown', reportActivity);
 		onVisibilityChange();
 	});
 	onDestroy(() => {
 		chatStore.destroy();
 		unlistenSpeaking?.();
 		document.removeEventListener('visibilitychange', onVisibilityChange);
+		window.removeEventListener('keydown', reportActivity);
+		window.removeEventListener('mousedown', reportActivity);
 		reportVisible(false);
 	});
+
+	async function handleApprovalDecide(id: string, actionHash: string, approve: boolean) {
+		const updated = await decideApproval(id, approve, actionHash);
+		chatStore.resolveApproval(updated.id, updated.status);
+	}
 
 	function stopReply() {
 		sendStop().catch(console.warn);
@@ -42,6 +56,7 @@
 
 	async function handleSend(value: string, files?: File[]) {
 		if ((!value.trim() && !files?.length) || sending) return;
+		reportActivity();
 		sending = true;
 		try {
 			const attachments = files?.length ? await filesToAttachments(files) : undefined;
@@ -80,13 +95,34 @@
 					<div class="flex justify-end">
 						<Chat.UserBubble content={msg.content} attachments={msg.attachments} />
 					</div>
+				{:else if msg.role === 'tool' && msg.approval}
+					{@const approval = msg.approval}
+					<Chat.ApprovalCard
+						tool={msg.name}
+						args={msg.args}
+						status={approval.status}
+						expiresAt={approval.expires_at}
+						agent={msg.agent}
+						running={msg.pending}
+						result={msg.result}
+						error={msg.error}
+						class="max-w-[85%]"
+						onDecide={(approve) => handleApprovalDecide(approval.id, approval.action_hash, approve)}
+					/>
 				{:else if msg.role === 'tool'}
 					<Chat.ToolCall
 						name={msg.name}
+						agent={msg.agent}
 						status={msg.status}
 						args={msg.args}
 						result={msg.result}
 						error={msg.error}
+					/>
+				{:else if msg.role === 'delegate'}
+					<Chat.DelegateStatus
+						agent={msg.agent}
+						status={msg.status}
+						title={msg.status === 'running' ? msg.task : msg.outcome}
 					/>
 				{:else}
 					<Chat.AiResult content={msg.content} isStreaming={msg.pending} />

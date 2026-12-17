@@ -2,14 +2,27 @@ import { invoke } from '@tauri-apps/api/core'
 import axios from 'axios'
 
 import type {
+	AdminState,
+	AgentItem,
+	AgentPayload,
+	ApprovalItem,
 	Attachment,
 	ConfigSetResult,
 	ConfigUpdate,
 	EventMessage,
+	MemoryConflict,
+	MemoryFactHistoryEntry,
+	MemoryFactsResponse,
+	MemoryInfo,
+	MoodState,
+	PluginItem,
+	StatusData,
+	ToolCallAuditItem,
+	ToolInfo,
 	WaifuConfig
 } from './types'
 
-export type { Attachment }
+export type { Attachment, PluginItem }
 
 function toHttpBase(wsUrl: string): string {
 	const trimmed = wsUrl.replace(/\/ws\/?$/, '').replace(/\/$/, '')
@@ -203,11 +216,9 @@ export async function streamChat(
 	}
 }
 
-export async function getStatus(): Promise<Record<string, unknown>> {
+export async function getStatus(): Promise<StatusData> {
 	const base = await getHttpBase()
-	const res = await fetch(`${base}/status`)
-	if (!res.ok) throw new Error(`HTTP ${res.status}`)
-	return res.json()
+	return jsonOrThrow<StatusData>(await fetch(`${base}/status`))
 }
 
 export async function getAllConfig(): Promise<WaifuConfig> {
@@ -269,6 +280,15 @@ export interface AddMCPPayload {
 	config?: Record<string, unknown>
 }
 
+export class HttpError extends Error {
+	status: number
+
+	constructor(status: number, message: string) {
+		super(message)
+		this.status = status
+	}
+}
+
 async function jsonOrThrow<T>(res: Response): Promise<T> {
 	if (!res.ok) {
 		let detail = `HTTP ${res.status}`
@@ -278,8 +298,9 @@ async function jsonOrThrow<T>(res: Response): Promise<T> {
 		} catch {
 			// ignore
 		}
-		throw new Error(detail)
+		throw new HttpError(res.status, detail)
 	}
+	if (res.status === 204) return undefined as T
 	return res.json() as Promise<T>
 }
 
@@ -330,15 +351,6 @@ export async function removeMCP(
 	return jsonOrThrow(
 		await fetch(`${base}/mcp/${encodeURIComponent(name)}`, { method: 'DELETE' })
 	)
-}
-
-export interface PluginItem {
-	name: string
-	version?: string
-	description?: string
-	enabled?: boolean
-	config?: Record<string, unknown>
-	[key: string]: unknown
 }
 
 export interface AvailablePluginItem {
@@ -450,4 +462,176 @@ export async function reloadSkills(): Promise<{
 }> {
 	const base = await getHttpBase()
 	return jsonOrThrow(await fetch(`${base}/skill/reload`, { method: 'POST' }))
+}
+
+export async function listPendingApprovals(): Promise<ApprovalItem[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ApprovalItem[]>(
+		await fetch(`${base}/approvals?status=pending`)
+	)
+}
+
+export async function decideApproval(
+	id: string,
+	approve: boolean,
+	actionHash: string
+): Promise<ApprovalItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ApprovalItem>(
+		await fetch(`${base}/approvals/${encodeURIComponent(id)}/decide`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ approve, action_hash: actionHash })
+		})
+	)
+}
+
+export async function listTools(): Promise<ToolInfo[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ToolInfo[]>(await fetch(`${base}/tools`))
+}
+
+export async function listAgents(): Promise<AgentItem[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AgentItem[]>(await fetch(`${base}/agents`))
+}
+
+export async function getAgent(name: string): Promise<AgentItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AgentItem>(
+		await fetch(`${base}/agents/${encodeURIComponent(name)}`)
+	)
+}
+
+export async function upsertAgent(
+	name: string,
+	payload: AgentPayload
+): Promise<AgentItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AgentItem>(
+		await fetch(`${base}/agents/${encodeURIComponent(name)}`, {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		})
+	)
+}
+
+export async function deleteAgent(name: string): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/agents/${encodeURIComponent(name)}`, {
+			method: 'DELETE'
+		})
+	)
+}
+
+export async function reloadAgents(): Promise<{
+	status: string
+	count: number
+}> {
+	const base = await getHttpBase()
+	return jsonOrThrow(await fetch(`${base}/agents/reload`, { method: 'POST' }))
+}
+
+export async function getAdminState(): Promise<AdminState> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AdminState>(await fetch(`${base}/admin/state`))
+}
+
+export async function pauseAdmin(): Promise<AdminState> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AdminState>(
+		await fetch(`${base}/admin/pause`, { method: 'POST' })
+	)
+}
+
+export async function resumeAdmin(): Promise<AdminState> {
+	const base = await getHttpBase()
+	return jsonOrThrow<AdminState>(
+		await fetch(`${base}/admin/resume`, { method: 'POST' })
+	)
+}
+
+export async function listToolCallAudits(
+	conversationId?: string,
+	limit = 50
+): Promise<ToolCallAuditItem[]> {
+	const base = await getHttpBase()
+	const params = new URLSearchParams({ limit: String(limit) })
+	if (conversationId) params.set('conversation_id', conversationId)
+	return jsonOrThrow<ToolCallAuditItem[]>(
+		await fetch(`${base}/audit/tool-calls?${params}`)
+	)
+}
+
+export async function getMemoryInfo(): Promise<MemoryInfo> {
+	const base = await getHttpBase()
+	return jsonOrThrow<MemoryInfo>(await fetch(`${base}/memory/`))
+}
+
+export async function listMemoryFacts(
+	key: string,
+	status = 'ACTIVE',
+	limit = 50
+): Promise<MemoryFactsResponse> {
+	const base = await getHttpBase()
+	const params = new URLSearchParams({ status, limit: String(limit) })
+	return jsonOrThrow<MemoryFactsResponse>(
+		await fetch(`${base}/memory/${encodeURIComponent(key)}?${params}`)
+	)
+}
+
+export async function listMemoryConflicts(
+	key: string
+): Promise<MemoryConflict[]> {
+	const base = await getHttpBase()
+	const data = await jsonOrThrow<
+		MemoryConflict[] | { conflicts: MemoryConflict[] }
+	>(await fetch(`${base}/memory/${encodeURIComponent(key)}/conflicts`))
+	return Array.isArray(data) ? data : data.conflicts
+}
+
+export async function getMemoryFactHistory(
+	key: string,
+	factId: string
+): Promise<MemoryFactHistoryEntry[]> {
+	const base = await getHttpBase()
+	const data = await jsonOrThrow<
+		MemoryFactHistoryEntry[] | { history: MemoryFactHistoryEntry[] }
+	>(
+		await fetch(
+			`${base}/memory/${encodeURIComponent(key)}/facts/${encodeURIComponent(factId)}/history`
+		)
+	)
+	return Array.isArray(data) ? data : data.history
+}
+
+export async function archiveMemoryFact(
+	key: string,
+	factId: string
+): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(
+			`${base}/memory/${encodeURIComponent(key)}/facts/${encodeURIComponent(factId)}`,
+			{ method: 'DELETE' }
+		)
+	)
+}
+
+export async function clearConversationMemory(key: string): Promise<void> {
+	const base = await getHttpBase()
+	await jsonOrThrow<unknown>(
+		await fetch(`${base}/memory/${encodeURIComponent(key)}`, {
+			method: 'DELETE'
+		})
+	)
+}
+
+export async function getMood(conversationId: string): Promise<MoodState> {
+	const base = await getHttpBase()
+	return jsonOrThrow<MoodState>(
+		await fetch(`${base}/mood/${encodeURIComponent(conversationId)}`)
+	)
 }

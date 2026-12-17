@@ -111,6 +111,79 @@ Let me know if you need more details.`}
 	</div>
 </Story>
 
+<Story name="Tool Call — With Agent" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.ToolCall
+			name="web.search"
+			agent="researcher"
+			status="success"
+			args={{ query: 'svelte 5 runes' }}
+			result={{ hits: 5 }}
+			defaultOpen
+		/>
+	</div>
+</Story>
+
+<Story name="Delegate Status — Running" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.DelegateStatus agent="researcher" status="running" title="查詢最新文件並整理重點" />
+	</div>
+</Story>
+
+<Story name="Delegate Status — Done" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.DelegateStatus agent="researcher" status="done" title="已完成摘要整理" />
+	</div>
+</Story>
+
+<Story name="Approval Card — Pending" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.ApprovalCard
+			tool="shell"
+			args={{ command: 'git status', cwd: '/repo' }}
+			status="pending"
+			expiresAt={Math.floor(Date.now() / 1000) + 120}
+			onDecide={async () => {}}
+		/>
+	</div>
+</Story>
+
+<Story name="Approval Card — Running" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.ApprovalCard
+			tool="shell"
+			args={{ command: 'pnpm test', cwd: '/repo' }}
+			status="approved"
+			expiresAt={Math.floor(Date.now() / 1000) + 120}
+			running
+		/>
+	</div>
+</Story>
+
+<Story name="Approval Card — Approved with Result" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.ApprovalCard
+			tool="shell"
+			agent="coder"
+			args={{ command: 'git status', cwd: '/repo' }}
+			status="approved"
+			expiresAt={Math.floor(Date.now() / 1000) + 120}
+			result={{ stdout: 'On branch main\nnothing to commit, working tree clean\n', exit_code: 0 }}
+		/>
+	</div>
+</Story>
+
+<Story name="Approval Card — Rejected" asChild>
+	<div class="max-w-xl p-8">
+		<Chat.ApprovalCard
+			tool="shell"
+			args={{ command: 'rm -rf /tmp/demo' }}
+			status="rejected"
+			expiresAt={Math.floor(Date.now() / 1000) + 120}
+		/>
+	</div>
+</Story>
+
 <Story name="Conversation with Tool Calls" asChild>
 	<div class="flex max-w-2xl flex-col gap-6 p-8">
 		<Chat.UserBubble content="Take a screenshot and tell me what's open." />
