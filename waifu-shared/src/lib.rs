@@ -116,6 +116,13 @@ pub struct NodeSkillSync {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NodeSkillRemove {
+    #[serde(rename = "type")]
+    pub msg_type: String, // "node_skill_remove"
+    pub skill_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillFile {
     pub path: String,
     pub sha256: String,
@@ -161,6 +168,7 @@ pub enum InboundMsg {
     NodeReject(NodeReject),
     NodeInvoke(NodeInvoke),
     NodeSkillSync(NodeSkillSync),
+    NodeSkillRemove(NodeSkillRemove),
     NodeToolResult(NodeToolResult),
     NodePing(NodePing),
 }

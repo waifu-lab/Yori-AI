@@ -52,7 +52,7 @@ async fn connect_ws(cfg: &Config) -> Result<()> {
     let (mut sink, mut stream) = ws_stream.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
-    let hello = build_hello(cfg).await;
+    let hello = build_hello(cfg).await?;
     sink.send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
         .await?;
 
@@ -113,7 +113,7 @@ async fn connect_ipc_windows(cfg: &Config) -> Result<()> {
 
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
-    let hello = build_hello(cfg).await;
+    let hello = build_hello(cfg).await?;
     let mut hello_json = serde_json::to_string(&hello).unwrap();
     hello_json.push('\n');
     writer.write_all(hello_json.as_bytes()).await?;
@@ -153,7 +153,7 @@ async fn connect_ipc_unix(cfg: &Config) -> Result<()> {
 
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
 
-    let hello = build_hello(cfg).await;
+    let hello = build_hello(cfg).await?;
     let mut hello_json = serde_json::to_string(&hello).unwrap();
     hello_json.push('\n');
     writer.write_all(hello_json.as_bytes()).await?;
@@ -177,7 +177,7 @@ async fn connect_ipc_unix(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
-async fn handle_text(text: &str, _cfg: &Config, tx: &mpsc::UnboundedSender<String>) {
+async fn handle_text(text: &str, cfg: &Config, tx: &mpsc::UnboundedSender<String>) {
     let raw: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
@@ -225,8 +225,9 @@ async fn handle_text(text: &str, _cfg: &Config, tx: &mpsc::UnboundedSender<Strin
                 }
             };
             let tx = tx.clone();
+            let token = cfg.token.clone();
             tokio::spawn(async move {
-                match skill::sync::perform_sync(&sync_msg).await {
+                match skill::sync::perform_sync(&sync_msg, &token).await {
                     Ok(()) => {
                         let ready = waifu_shared::NodeSkillReady {
                             msg_type: "node_skill_ready".into(),
@@ -241,27 +242,39 @@ async fn handle_text(text: &str, _cfg: &Config, tx: &mpsc::UnboundedSender<Strin
                         );
                     }
                     Err(e) => {
-                        let err_code =
-                            if e.to_string().contains("disk") || e.to_string().contains("space") {
-                                "DISK_FULL"
-                            } else if e.to_string().contains("checksum")
-                                || e.to_string().contains("sha256")
-                            {
-                                "CHECKSUM_MISMATCH"
-                            } else {
-                                "DOWNLOAD_FAILED"
-                            };
+                        let message = e.to_string();
+                        let err_code = if e.is::<skill::sync::InvalidPath>() {
+                            "INVALID_PATH"
+                        } else if message.contains("disk") || message.contains("space") {
+                            "DISK_FULL"
+                        } else if message.contains("checksum") || message.contains("sha256") {
+                            "CHECKSUM_MISMATCH"
+                        } else {
+                            "DOWNLOAD_FAILED"
+                        };
                         let err_msg = NodeSkillSyncError {
                             msg_type: "node_skill_sync_error".into(),
                             skill_id: sync_msg.skill_id.clone(),
                             code: err_code.into(),
-                            message: e.to_string(),
+                            message,
                         };
                         let _ = tx.send(serde_json::to_string(&err_msg).unwrap());
                         log::error!("skill sync failed for {}: {e:#}", sync_msg.skill_id);
                     }
                 }
             });
+        }
+        "node_skill_remove" => {
+            let msg: waifu_shared::NodeSkillRemove = match serde_json::from_value(raw) {
+                Ok(v) => v,
+                Err(e) => {
+                    log::warn!("failed to parse node_skill_remove: {e}");
+                    return;
+                }
+            };
+            if let Err(e) = skill::sync::perform_remove(&msg.skill_id).await {
+                log::error!("skill removal failed for {}: {e:#}", msg.skill_id);
+            }
         }
         "node_tool_result" => {
             // waifu 回傳 node_tool_call 的結果；目前不使用雙向呼叫，忽略
@@ -284,7 +297,7 @@ async fn handle_text(text: &str, _cfg: &Config, tx: &mpsc::UnboundedSender<Strin
     }
 }
 
-async fn build_hello(cfg: &Config) -> NodeHello {
+async fn build_hello(cfg: &Config) -> Result<NodeHello> {
     let all_caps = vec![
         "screen".to_string(),
         "exec".to_string(),
@@ -293,10 +306,10 @@ async fn build_hello(cfg: &Config) -> NodeHello {
         "input".to_string(),
     ];
 
-    let skills_dir = skill::registry::skills_dir();
+    let skills_dir = skill::registry::skills_dir()?;
     let installed_skills = skill::registry::scan_installed(&skills_dir).await;
 
-    NodeHello {
+    Ok(NodeHello {
         msg_type: "node_hello".into(),
         protocol: "1".into(),
         version: env!("CARGO_PKG_VERSION").into(),
@@ -308,7 +321,7 @@ async fn build_hello(cfg: &Config) -> NodeHello {
         skills_dir: skills_dir.to_string_lossy().into_owned(),
         installed_skills,
         tools: tools::build_tool_schemas(&all_caps),
-    }
+    })
 }
 
 fn current_platform() -> String {

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use waifu_shared::InstalledSkill;
 
@@ -17,30 +18,19 @@ pub struct ManifestFile {
     pub sha256: String,
 }
 
-pub fn skills_dir() -> PathBuf {
+pub fn skills_dir() -> anyhow::Result<PathBuf> {
     #[cfg(target_os = "windows")]
-    {
-        let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
-        PathBuf::from(appdata).join("waifu").join("skills")
-    }
+    let data_dir = PathBuf::from(std::env::var_os("APPDATA").context("APPDATA is unset")?);
     #[cfg(target_os = "macos")]
-    {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("waifu")
-            .join("skills")
-    }
+    let data_dir = PathBuf::from(std::env::var_os("HOME").context("HOME is unset")?)
+        .join("Library/Application Support");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    {
-        let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
-        PathBuf::from(home)
-            .join(".local")
-            .join("share")
-            .join("waifu")
-            .join("skills")
-    }
+    let data_dir = match std::env::var_os("XDG_DATA_HOME").map(PathBuf::from) {
+        Some(dir) if dir.is_absolute() => dir,
+        _ => PathBuf::from(std::env::var_os("HOME").context("HOME is unset")?).join(".local/share"),
+    };
+
+    Ok(data_dir.join("waifu-node").join("skills"))
 }
 
 pub async fn scan_installed(dir: &PathBuf) -> Vec<InstalledSkill> {

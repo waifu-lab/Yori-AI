@@ -52,17 +52,17 @@ IPC mode connects to `\\.\pipe\waifu-node` on Windows and `/tmp/waifu-node.sock`
 --mode <ws|ipc>              Connection mode. Defaults to ws.
 --backend-url <url>          Backend WebSocket URL. Defaults to ws://127.0.0.1:8765/node.
 --display-name <name>        Human-readable node name. Defaults to the host name.
---token <token>              Authentication token sent in node_hello.
+--token <token>              Token for node_hello and authenticated skill downloads.
 --reconnect-ms <ms>          Initial reconnect delay in milliseconds. Defaults to 3000.
 ```
 
 ## Skill Storage
 
-Synced skills are stored in a platform-specific `waifu/skills` directory:
+The node stores synced skills separately from the server.
 
-- Windows: `%APPDATA%\waifu\skills`
-- macOS: `~/Library/Application Support/waifu/skills`
-- Linux and other Unix-like systems: `~/.local/share/waifu/skills`
+- Windows uses `%APPDATA%\waifu-node\skills`.
+- macOS uses `~/Library/Application Support/waifu-node/skills`.
+- Linux and other Unix-like systems use `$XDG_DATA_HOME/waifu-node/skills` when `XDG_DATA_HOME` is an absolute path. Otherwise they use `~/.local/share/waifu-node/skills`.
 
 Each synced skill stores a `.manifest.json` file with the skill ID, version, sync time, and verified file hashes.
 
