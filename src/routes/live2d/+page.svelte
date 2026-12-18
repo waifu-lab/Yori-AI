@@ -50,9 +50,15 @@
 
 	const STOP_ACK_TIMEOUT_MS = 5000;
 	let speaking = $state(false);
-	let generating = $state(false);
+	let chatGenerating = $state(false);
+	let heartbeatGenerating = $state(false);
+	const generating = $derived(chatGenerating || heartbeatGenerating);
 	let floatChatVisible = $state(false);
 	let turnDone = false;
+
+	$effect(() => {
+		emit('live2d-heartbeat', heartbeatGenerating).catch(console.warn);
+	});
 
 	function emitSpeechIdle() {
 		turnDone = false;
@@ -132,8 +138,13 @@
 	let unlistenTransform: UnlistenFn | null = null;
 
 	let dialogueOpen = $state(false);
-	let dialogueName = $state('');
-	let dialogueText = $state('');
+	let dialogue = $state<{ name?: string; text: string; typingSpeed?: number }>({ text: '' });
+	let heartbeat = { text: '' };
+
+	function showDialogue(value: typeof dialogue) {
+		dialogue = value;
+		dialogueOpen = true;
+	}
 
 	let approvals = $state<ApprovalItem[]>([]);
 	let wsConnected = false;
@@ -300,8 +311,13 @@
 			}
 		});
 
-		onSpeechSegment((text, durationMs) => {
-			emit('speech-segment', { text, durationMs }).catch(() => {});
+		onSpeechSegment((text, durationMs, segment) => {
+			if (segment) {
+				segment.heartbeat.text += text;
+				showDialogue({ name: segment.name, text: segment.heartbeat.text, typingSpeed: 0 });
+			} else {
+				emit('speech-segment', { text, durationMs }).catch(console.warn);
+			}
 		});
 
 		const floatChat = await Window.getByLabel('float-chat');
@@ -311,14 +327,17 @@
 			listen<boolean>('float-chat-visible', (e) => {
 				floatChatVisible = e.payload;
 
-				if (e.payload) emit('live2d-speaking', speaking).catch(() => {});
+				if (e.payload) {
+					emit('live2d-speaking', speaking).catch(console.warn);
+					emit('live2d-heartbeat', heartbeatGenerating).catch(console.warn);
+				}
 			}),
 			onChunk(() => {
-				generating = true;
+				chatGenerating = true;
 				turnDone = false;
 			}),
 			onDone(() => {
-				generating = false;
+				chatGenerating = false;
 				turnDone = true;
 				if (!speaking) {
 					emitSpeechIdle();
@@ -326,34 +345,46 @@
 			}),
 			onStopRequested(() => {
 				stopping = true;
-				generating = false;
+				chatGenerating = false;
+				heartbeatGenerating = false;
 				stopSpeaking();
 				emitSpeechIdle();
 				if (stoppingTimer !== null) clearTimeout(stoppingTimer);
 				stoppingTimer = setTimeout(finishStopping, STOP_ACK_TIMEOUT_MS);
 			}),
 			onStopped(() => {
-
 				stopSpeaking();
-				generating = false;
+				chatGenerating = false;
+				heartbeatGenerating = false;
 				finishStopping();
 			})
 		]);
 
 		unlistenEvent = await onEvent((msg) => {
-			if (stopping && (msg.event === 'audio' || msg.event === 'lipsync' || msg.event === 'emotion' || msg.event === 'subtitle')) return;
-			if (msg.event === 'emotion') {
+			if (
+				stopping &&
+				['audio', 'lipsync', 'emotion', 'subtitle', 'dialogue', 'heartbeat_started'].includes(msg.event)
+			) return;
+			if (msg.event === 'heartbeat_started') {
+				// Queued segments from the previous turn still reference their own text.
+				heartbeat = { text: '' };
+				heartbeatGenerating = true;
+			} else if (msg.event === 'heartbeat_finished') {
+				heartbeatGenerating = false;
+			} else if (msg.event === 'emotion') {
 				queueExpression(msg.data.emotion, msg.data.at);
-			} else if (msg.event === 'audio') {
-				playAudio(msg.data.audio, msg.data.format, msg.data.text, msg.data.duration_ms);
-			} else if (msg.event === 'subtitle') {
-				queueSubtitle(msg.data.text);
+			} else if (msg.event === 'audio' || msg.event === 'subtitle') {
+				const { text, dialogue_name } = msg.data;
+				const segment = dialogue_name === undefined ? undefined : { name: dialogue_name, heartbeat };
+				if (msg.event === 'audio') {
+					playAudio(msg.data.audio, msg.data.format, text, msg.data.duration_ms, segment);
+				} else {
+					queueSubtitle(text, segment);
+				}
 			} else if (msg.event === 'lipsync' && needsBackendLipsync()) {
 				attachLipsyncToLast(msg.data.visemes);
 			} else if (msg.event === 'dialogue') {
-				dialogueName = msg.data.name ?? '';
-				dialogueText = msg.data.text;
-				dialogueOpen = true;
+				showDialogue(msg.data);
 			} else if (msg.event === 'approval_requested') {
 				approvals.push({
 					id: msg.data.id,
@@ -382,9 +413,7 @@
 					import('@tauri-apps/api/event').then(({ emit }) => emit('user-active-forward', {})).catch(() => {});
 				}).then(fn => { unlistenActiveEvt = fn; }),
 				listen<{ name?: string; text: string }>('show-dialogue', (e) => {
-					dialogueName = e.payload.name ?? '';
-					dialogueText = e.payload.text;
-					dialogueOpen = true;
+					showDialogue(e.payload);
 				}).then(fn => { unlistenDialogueEvt = fn; }),
 			]);
 
@@ -423,7 +452,7 @@
 <div bind:this={container}></div>
 
 <div style="--gal-right-offset: 48px">
-	<GalDialogue bind:open={dialogueOpen} name={dialogueName} text={dialogueText} />
+	<GalDialogue bind:open={dialogueOpen} {...dialogue} />
 </div>
 
 {#if approvals.length > 0}

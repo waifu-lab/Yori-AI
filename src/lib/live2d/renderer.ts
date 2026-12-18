@@ -1,5 +1,5 @@
 import type { Application } from 'pixi.js';
-import type { Live2DModel as Live2DModelType } from 'untitled-pixi-live2d-engine';
+import type { ExpressionManager, Live2DModel as Live2DModelType } from 'untitled-pixi-live2d-engine';
 import type { Viseme } from '$lib/backend/types';
 import { setLipsyncMode } from '$lib/commands';
 
@@ -31,9 +31,15 @@ interface QueuedExpression {
 	at: number;
 }
 
+interface DialogueSegment {
+	name: string;
+	heartbeat: { text: string };
+}
+
 interface AudioQueueEntry {
 	dataUrl?: string;
 	text: string;
+	dialogue?: DialogueSegment;
 	durationMs?: number;
 	visemes?: Viseme[];
 	expressions: QueuedExpression[];
@@ -43,6 +49,9 @@ let audioPlaying = false;
 /** Expressions received before their audio arrives; attached to the next clip. */
 let pendingExpressions: QueuedExpression[] = [];
 let expressionTimers: ReturnType<typeof setTimeout>[] = [];
+const EXPRESSION_RESET_MS = 10_000;
+let expressionResetTimer: ReturnType<typeof setTimeout> | undefined;
+let pendingReset: ExpressionManager | undefined;
 
 async function ensureLoaded() {
 	if (initialized) return;
@@ -141,6 +150,7 @@ export async function loadModelFromUrl(url: string): Promise<void> {
 	if (!app) throw new Error('PixiJS app not initialised');
 
 	if (currentModel) {
+		cancelExpressionReset();
 		app.stage.removeChild(currentModel as Parameters<typeof app.stage.removeChild>[0]);
 		currentModel = null;
 	}
@@ -192,7 +202,26 @@ export function getExpressionNames(): string[] {
 
 export function setExpression(name: string): void {
 	if (!currentModel) return;
-	currentModel.expression(name);
+	clearTimeout(expressionResetTimer);
+	pendingReset = currentModel.internalModel.motionManager.expressionManager;
+	currentModel.expression(name).then(scheduleExpressionReset);
+}
+
+function cancelExpressionReset(): void {
+	clearTimeout(expressionResetTimer);
+	pendingReset = undefined;
+}
+
+function scheduleExpressionReset(): void {
+	clearTimeout(expressionResetTimer);
+	const manager = pendingReset;
+	if (audioPlaying || !manager) return;
+	expressionResetTimer = setTimeout(() => {
+		// resetExpression alone retains the old selection and blocks reapplying it.
+		manager.currentExpression = manager.defaultExpression;
+		manager.resetExpression();
+		pendingReset = undefined;
+	}, EXPRESSION_RESET_MS);
 }
 
 /**
@@ -236,10 +265,17 @@ export function setFocus(x: number, y: number): void {
  * Enqueue a base64-encoded audio clip for sequential playback.
  * Attach viseme data via `attachLipsyncToLast` before the entry starts playing.
  */
-export function playAudio(audioB64: string, format: string, text: string, durationMs?: number): void {
+export function playAudio(
+	audioB64: string,
+	format: string,
+	text: string,
+	durationMs?: number,
+	dialogue?: DialogueSegment
+): void {
 	audioQueue.push({
 		dataUrl: `data:audio/${format};base64,${audioB64}`,
 		text,
+		dialogue,
 		durationMs,
 		expressions: pendingExpressions
 	});
@@ -248,9 +284,10 @@ export function playAudio(audioB64: string, format: string, text: string, durati
 }
 
 /** Enqueue a subtitle-only entry (TTS failed) into the same playback queue to preserve order. */
-export function queueSubtitle(text: string): void {
+export function queueSubtitle(text: string, dialogue?: DialogueSegment): void {
 	audioQueue.push({
 		text,
+		dialogue,
 		expressions: pendingExpressions
 	});
 	pendingExpressions = [];
@@ -285,11 +322,13 @@ export function attachLipsyncToLast(visemes: Viseme[]): void {
 /** Bumped by `stopSpeaking` so callbacks of a cut-off clip can't advance the next one. */
 let playbackGen = 0;
 let speakingListener: ((speaking: boolean) => void) | null = null;
-let segmentListener: ((text: string, durationMs: number) => void) | null = null;
+type SegmentListener = (text: string, durationMs: number, dialogue?: DialogueSegment) => void;
+let segmentListener: SegmentListener | null = null;
 
 function setAudioPlaying(playing: boolean): void {
 	if (audioPlaying === playing) return;
 	audioPlaying = playing;
+	scheduleExpressionReset();
 	speakingListener?.(playing);
 }
 
@@ -299,7 +338,7 @@ export function onSpeakingChange(cb: ((speaking: boolean) => void) | null): void
 }
 
 /** Notified when each speech segment (audio or subtitle) starts playing. */
-export function onSpeechSegment(cb: ((text: string, durationMs: number) => void) | null): void {
+export function onSpeechSegment(cb: SegmentListener | null): void {
 	segmentListener = cb;
 }
 
@@ -348,10 +387,10 @@ function playNextAudio(): void {
 		return;
 	}
 	setAudioPlaying(true);
-	const { dataUrl, text, durationMs, visemes, expressions } = entry;
+	const { dataUrl, text, dialogue, durationMs, visemes, expressions } = entry;
 	if (!dataUrl) {
 		for (const expr of expressions) setExpression(expr.name);
-		segmentListener?.(text, 0);
+		segmentListener?.(text, 0, dialogue);
 		playNextAudio();
 		return;
 	}
@@ -360,9 +399,9 @@ function playNextAudio(): void {
 	let advanced = false;
 	let segmentEmitted = false;
 	function emitSegment(ms: number) {
-		if (segmentEmitted) return;
+		if (segmentEmitted || advanced || gen !== playbackGen) return;
 		segmentEmitted = true;
-		segmentListener?.(text, ms);
+		segmentListener?.(text, ms, dialogue);
 	}
 	function advance() {
 		if (advanced || gen !== playbackGen) return;
@@ -371,17 +410,22 @@ function playNextAudio(): void {
 	}
 
 	if (hasNativeLipSync && currentModel) {
+		const model = currentModel;
 		const probe = new Audio(dataUrl);
 		probe.addEventListener(
 			'loadedmetadata',
-			() => {
+			async () => {
 				if (gen !== playbackGen) return;
 				const ms = probe.duration * 1000;
 				for (const expr of expressions) {
 					if (expr.at === 0) setExpression(expr.name);
 				}
 				scheduleExpressions(expressions, ms);
-				(currentModel as any).speak(dataUrl);
+				await model.speak(dataUrl, { resetExpression: false });
+				if (gen !== playbackGen) {
+					model.stopSpeaking();
+					return;
+				}
 				emitSegment(ms);
 				setTimeout(advance, ms + 200);
 			},
@@ -410,8 +454,9 @@ function playNextAudio(): void {
 				}
 				scheduleExpressions(expressions, ms);
 				if (visemes) scheduleLipsync(visemes);
-				emitSegment(ms);
-				audio.play().catch((e) => console.warn('[live2d] audio play failed:', e));
+				audio.play()
+					.then(() => emitSegment(ms))
+					.catch((e) => console.warn('[live2d] audio play failed:', e));
 			},
 			{ once: true }
 		);
@@ -495,6 +540,7 @@ export function destroyApp(): void {
 	dprCleanup = null;
 	cancelLipsync();
 	stopAudio();
+	cancelExpressionReset();
 	currentModel = null;
 	if (app) {
 		app.destroy(true, { children: true });

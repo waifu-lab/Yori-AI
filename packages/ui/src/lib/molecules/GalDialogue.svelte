@@ -93,7 +93,8 @@
 
 	$effect(() => {
 		if (open && text) {
-			startTyping(text);
+			if (typingSpeed === 0) finish();
+			else startTyping(text);
 		} else if (!open) {
 			clearTypingTimer();
 			clearAutoCloseTimer();

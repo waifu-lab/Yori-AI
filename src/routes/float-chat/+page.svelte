@@ -27,7 +27,8 @@
 	}
 
 	let speaking = $state(false);
-	let unlistenSpeaking: UnlistenFn | null = null;
+	let heartbeatGenerating = $state(false);
+	let unlistenLive2d: UnlistenFn[] = [];
 
 
 	function reportActivity() {
@@ -45,9 +46,14 @@
 	onMount(async () => {
 		await chatStore.init();
 		void loadActiveCharacter();
-		unlistenSpeaking = await listen<boolean>('live2d-speaking', (e) => {
-			speaking = e.payload;
-		});
+		unlistenLive2d = await Promise.all([
+			listen<boolean>('live2d-speaking', (e) => {
+				speaking = e.payload;
+			}),
+			listen<boolean>('live2d-heartbeat', (e) => {
+				heartbeatGenerating = e.payload;
+			})
+		]);
 		document.addEventListener('visibilitychange', onVisibilityChange);
 		window.addEventListener('keydown', reportActivity);
 		window.addEventListener('mousedown', reportActivity);
@@ -55,7 +61,7 @@
 	});
 	onDestroy(() => {
 		chatStore.destroy();
-		unlistenSpeaking?.();
+		for (const fn of unlistenLive2d) fn();
 		document.removeEventListener('visibilitychange', onVisibilityChange);
 		window.removeEventListener('keydown', reportActivity);
 		window.removeEventListener('mousedown', reportActivity);
@@ -164,7 +170,7 @@
 			disabled={sending}
 			placeholder="輸入訊息..."
 			onSend={handleSend}
-			busy={chatStore.busy || speaking}
+			busy={chatStore.busy || speaking || heartbeatGenerating}
 			onStop={stopReply}
 		/>
 	{/snippet}

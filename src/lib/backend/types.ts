@@ -213,6 +213,18 @@ export interface EmotionEventMessage {
 	data: { emotion: string; at: number };
 }
 
+export interface HeartbeatStartedEventMessage {
+	type: 'event';
+	event: 'heartbeat_started';
+	data: { event: string };
+}
+
+export interface HeartbeatFinishedEventMessage {
+	type: 'event';
+	event: 'heartbeat_finished';
+	data: { event: string };
+}
+
 export interface AudioEventMessage {
 	type: 'event';
 	event: 'audio';
@@ -220,6 +232,7 @@ export interface AudioEventMessage {
 		audio: string;
 		format: string;
 		text: string;
+		dialogue_name?: string;
 		duration_ms?: number;
 		emotion?: string;
 	};
@@ -228,7 +241,7 @@ export interface AudioEventMessage {
 export interface SubtitleEventMessage {
 	type: 'event';
 	event: 'subtitle';
-	data: { text: string };
+	data: { text: string; dialogue_name?: string };
 }
 
 export interface SpeechSegmentEvent {
@@ -326,6 +339,8 @@ export interface TitleUpdateEventMessage {
 
 export type EventMessage =
 	| EmotionEventMessage
+	| HeartbeatStartedEventMessage
+	| HeartbeatFinishedEventMessage
 	| AudioEventMessage
 	| SubtitleEventMessage
 	| LipsyncEventMessage
