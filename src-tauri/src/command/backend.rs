@@ -110,8 +110,13 @@ pub fn backend_send_user_event(
     name: String,
     data: Option<serde_json::Value>,
     ws: State<BackendWs>,
+    state: State<AppState>,
 ) -> Result<(), String> {
-    ws.send(ClientMsg::UserEvent(UserEventMsg { name, data: data.unwrap_or(serde_json::json!({})) }))
+    ws.send(ClientMsg::UserEvent(UserEventMsg {
+        conversation_id: state.get_conversation_id(),
+        name,
+        data: data.unwrap_or(serde_json::json!({})),
+    }))
 }
 
 /// Stop the current reply. Every window gets `chat-stop-requested` right away so

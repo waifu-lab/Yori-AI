@@ -19,6 +19,8 @@ pub struct StopMsg {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct UserEventMsg {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
     pub name: String,
     pub data: serde_json::Value,
 }

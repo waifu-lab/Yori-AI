@@ -18,6 +18,7 @@
 		sendUserEvent
 	} from '$lib/backend/ws';
 	import { decideApproval } from '$lib/backend/http';
+	import { onConversationSelected, type ConversationSelection } from '$lib/backend/conversation';
 	import type { ApprovalItem, ApprovalStatus } from '$lib/backend/types';
 	import {
 		getCurrentModelUrl,
@@ -138,6 +139,7 @@
 	let unlistenTransform: UnlistenFn | null = null;
 
 	let dialogueOpen = $state(false);
+	let conversationName: string | null = null;
 	let dialogue = $state<{ name?: string; text: string; typingSpeed?: number }>({ text: '' });
 	let heartbeat = { text: '' };
 
@@ -251,23 +253,19 @@
 			}
 		);
 
-		let savedUrl = await getCurrentModelUrl();
-		if (!savedUrl) {
-			const savedPath = await getModelPath();
-			if (savedPath) {
-				await setModelPath(savedPath);
-				savedUrl = await getCurrentModelUrl();
-			}
-		}
-		if (savedUrl) {
-			await loadModelFromUrl(savedUrl);
+		async function showModel(url: string | null) {
+			await loadModelFromUrl(url);
 			sendLive2dSync(getExpressionNames()).catch(console.warn);
 		}
 
-		unlisten = await listen<string>('load-model', async (event) => {
-			await loadModelFromUrl(event.payload);
-			sendLive2dSync(getExpressionNames()).catch(console.warn);
-		});
+		unlisten = await listen<string | null>('load-model', (event) => showModel(event.payload));
+		const savedUrl = await getCurrentModelUrl();
+		if (savedUrl) {
+			await showModel(savedUrl);
+		} else {
+			const savedPath = await getModelPath();
+			if (savedPath) await setModelPath(savedPath);
+		}
 
 		unlistenCursor = await listen<{ x: number; y: number }>('cursor-pos', (event) => {
 			setFocus(event.payload.x, event.payload.y);
@@ -324,6 +322,16 @@
 		floatChatVisible = !!floatChat && (await floatChat.isVisible()) && !(await floatChat.isMinimized());
 
 		unlistenStop = await Promise.all([
+			onConversationSelected((selection) => {
+				conversationName = selection.name;
+			}),
+			listen<ConversationSelection>('conversation-profile', ({ payload }) => {
+				conversationName = payload.name;
+			}),
+			listen('conversation-changing', () => {
+				dialogueOpen = false;
+				if (speaking || generating) stopReply();
+			}),
 			listen<boolean>('float-chat-visible', (e) => {
 				floatChatVisible = e.payload;
 
@@ -375,7 +383,10 @@
 				queueExpression(msg.data.emotion, msg.data.at);
 			} else if (msg.event === 'audio' || msg.event === 'subtitle') {
 				const { text, dialogue_name } = msg.data;
-				const segment = dialogue_name === undefined ? undefined : { name: dialogue_name, heartbeat };
+				const segment = dialogue_name === undefined ? undefined : {
+					name: conversationName === null ? dialogue_name : conversationName,
+					heartbeat
+				};
 				if (msg.event === 'audio') {
 					playAudio(msg.data.audio, msg.data.format, text, msg.data.duration_ms, segment);
 				} else {
@@ -384,7 +395,7 @@
 			} else if (msg.event === 'lipsync' && needsBackendLipsync()) {
 				attachLipsyncToLast(msg.data.visemes);
 			} else if (msg.event === 'dialogue') {
-				showDialogue(msg.data);
+				showDialogue({ name: conversationName === null ? msg.data.name : conversationName, text: msg.data.text });
 			} else if (msg.event === 'approval_requested') {
 				approvals.push({
 					id: msg.data.id,

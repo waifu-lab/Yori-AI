@@ -14,11 +14,13 @@ import type {
 	CharacterRelationship,
 	ConfigSetResult,
 	ConfigUpdate,
+	ConversationItem,
 	EventMessage,
 	MemoryConflict,
 	MemoryFactHistoryEntry,
 	MemoryFactsResponse,
 	MemoryInfo,
+	MemoryMode,
 	MoodState,
 	PluginItem,
 	StatusData,
@@ -27,7 +29,7 @@ import type {
 	WaifuConfig
 } from './types'
 
-export type { Attachment, PluginItem }
+export type { Attachment, ConversationItem, PluginItem }
 
 function toHttpBase(wsUrl: string): string {
 	const trimmed = wsUrl.replace(/\/ws\/?$/, '').replace(/\/$/, '')
@@ -52,15 +54,6 @@ export function resolveAttachmentUrl(url: string | undefined): string {
 	return url.startsWith('/') ? `${_httpBase}${url}` : `${_httpBase}/${url}`
 }
 
-export interface ConversationItem {
-	id: string
-	title?: string
-	created_at?: string
-	updated_at?: string
-	message_count?: number
-	[key: string]: unknown
-}
-
 export interface HistoryMessage {
 	id: string
 	role: 'user' | 'assistant' | 'tool'
@@ -79,11 +72,13 @@ export interface StreamChatCallbacks {
 
 export async function listConversations(
 	limit = 20,
-	q?: string
+	q?: string,
+	character?: string
 ): Promise<ConversationItem[]> {
 	const base = await getHttpBase()
 	const params = new URLSearchParams({ limit: String(limit) })
 	if (q) params.set('q', q)
+	if (character !== undefined) params.set('character', character)
 	const res = await fetch(`${base}/conversations/?${params}`)
 	if (!res.ok) throw new Error(`HTTP ${res.status}`)
 	return res.json()
@@ -694,14 +689,15 @@ export async function createCharacter(
 
 export async function updateCharacter(
 	id: string,
-	card: CharacterCardData
+	card: CharacterCardData,
+	memoryMode: MemoryMode
 ): Promise<CharacterDetail> {
 	const base = await getHttpBase()
 	const detail = await jsonOrThrow<CharacterDetail>(
 		await fetch(`${base}/characters/${encodeURIComponent(id)}`, {
 			method: 'PUT',
 			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ card })
+			body: JSON.stringify({ card, memory_mode: memoryMode })
 		})
 	)
 	return { ...detail, avatar_url: resolveAvatarUrl(base, detail.avatar_url) }

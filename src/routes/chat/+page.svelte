@@ -1,73 +1,63 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onMount } from 'svelte';
 	import { invoke } from '@tauri-apps/api/core';
 	import { emit } from '@tauri-apps/api/event';
-	import { AppShell, Chat, ConversationList, ToolPanel } from '@waifu/ui';
+	import { AppShell, Character, Chat, ConversationList, ToolPanel } from '@waifu/ui';
 	import { chatHttpStore } from '$lib/stores/chatHttp.svelte';
-	import { decideApproval, getActiveCharacter, getCharacterGreetings } from '$lib/backend/http';
-	import type { CharacterDetail } from '$lib/backend/types';
+	import { decideApproval } from '$lib/backend/http';
+	import { watchConversation } from '$lib/backend/conversation';
 	import { filesToAttachments } from '$lib/backend/attachments';
 
-	let inputValue = $state('');
 	let toolPanelOpen = $state(false);
-	let activeCharacter = $state<CharacterDetail | null>(null);
-	let greetingIndex = $state(0);
-	let characterError = $state<string | null>(null);
-
-	const greetings = $derived(getCharacterGreetings(activeCharacter));
-
-	async function loadActiveCharacter() {
-		characterError = null;
-		try {
-			activeCharacter = await getActiveCharacter();
-			greetingIndex = 0;
-		} catch (e) {
-			characterError = String(e);
-		}
-	}
+	const session = $derived(chatHttpStore.session);
 
 	function reportActivity() {
 		emit('user-activity').catch(() => {});
 	}
 
 	onMount(() => {
-		chatHttpStore.loadConversations();
-		void loadActiveCharacter();
+		const listeners = watchConversation({
+			changing: () => chatHttpStore.clear(),
+			selected: (selection) => {
+				void chatHttpStore.loadConversations();
+				void chatHttpStore.open(selection);
+			},
+			profile: (selection) => session.updateProfile(selection),
+			saved: ({ id, source }) => {
+				if (source === 'ws') {
+					void chatHttpStore.loadConversations();
+					if (id === session.id && !session.sending) void session.reload(id);
+				}
+			},
+			error: (message) => (session.error = message)
+		});
 		window.addEventListener('keydown', reportActivity);
 		window.addEventListener('mousedown', reportActivity);
-	});
-
-	onDestroy(() => {
-		window.removeEventListener('keydown', reportActivity);
-		window.removeEventListener('mousedown', reportActivity);
+		return () => {
+			void listeners.then((unlisten) => unlisten());
+			window.removeEventListener('keydown', reportActivity);
+			window.removeEventListener('mousedown', reportActivity);
+		};
 	});
 
 	async function handleSend(value: string, files?: File[]) {
-		if ((!value.trim() && !files?.length) || chatHttpStore.sending) return;
+		const current = session;
 		reportActivity();
 		const attachments = files?.length ? await filesToAttachments(files) : undefined;
-		const isFirst = chatHttpStore.messages.length === 0 && greetings.length > 0;
-		const greeting = isFirst ? greetingIndex : undefined;
-		const greetingText = isFirst ? greetings[greetingIndex] : undefined;
-		await chatHttpStore.send(value.trim(), attachments, greeting, greetingText);
+		if (current === session) await current.send(value.trim(), attachments);
 	}
 
 	async function handleApprovalDecide(id: string, actionHash: string, approve: boolean) {
+		const current = session;
 		const updated = await decideApproval(id, approve, actionHash);
-		chatHttpStore.resolveApproval(updated.id, updated.status);
-	}
-
-	function handleNewConversation() {
-		chatHttpStore.newConversation();
-		void loadActiveCharacter();
+		current.resolveApproval(updated.id, updated.status);
 	}
 
 	const conversations = $derived(
 		chatHttpStore.conversations.map((c) => ({
 			id: c.id,
-			title: (c.title as string) || '對話',
-			preview: '',
-			timestamp: c.updated_at ? new Date(c.updated_at as string).toLocaleDateString('zh-TW') : ''
+			title: c.title || '對話',
+			preview: c.character === null ? '未綁定角色' : c.character
 		}))
 	);
 </script>
@@ -76,21 +66,24 @@
 	<AppShell.Sidebar class="w-[240px]">
 		<ConversationList
 			{conversations}
-			activeId={chatHttpStore.activeConversationId ?? ''}
+			activeId={session.id}
 			onSelect={(id) => chatHttpStore.selectConversation(id)}
-			onNew={handleNewConversation}
+			onNew={() => emit('open-conversation', 'new')}
 			onSettings={() => invoke('open_settings_window')}
 		/>
 	</AppShell.Sidebar>
 
 	<AppShell.Content>
-		<Chat.Layout hasMessages={chatHttpStore.messages.length > 0 || greetings.length > 0 || characterError !== null}>
+		<Chat.Layout hasMessages={session.messages.length > 0 || session.greetings.length > 0 || session.error !== null}>
 			{#snippet header()}
-				<div class="flex w-full items-center justify-end">
+				<div class="flex w-full items-center gap-3 py-2">
+					{#if session.id}
+						<Character.Identity name={session.characterName} avatarUrl={session.avatarUrl} />
+					{/if}
 					<button
 						type="button"
 						onclick={() => (toolPanelOpen = true)}
-						class="text-muted-foreground hover:bg-elevated hover:text-foreground flex h-8 items-center
+						class="text-muted-foreground hover:bg-elevated hover:text-foreground ml-auto flex h-8 items-center
 							 rounded-md text-xs font-medium transition-colors"
 						title="工具記錄"
 					>
@@ -104,17 +97,19 @@
 			{/snippet}
 
 			{#snippet empty()}
-				<div class="text-faint flex h-full items-center justify-center text-sm">開始一段對話吧</div>
+				<div class="text-faint flex h-full items-center justify-center text-sm">
+					{session.id ? '開始一段對話吧' : '載入對話中…'}
+				</div>
 			{/snippet}
 
 			{#snippet messages()}
-				{#if characterError}
-					<p class="text-danger text-xs">{characterError}</p>
+				{#if session.error}
+					<p class="text-danger text-xs">{session.error}</p>
 				{/if}
-				{#if chatHttpStore.messages.length === 0 && greetings.length > 0}
-					<Chat.GreetingSwipe {greetings} bind:index={greetingIndex} />
+				{#if session.greetings.length > 0}
+					<Chat.GreetingSwipe greetings={session.greetings} bind:index={session.greetingIndex} />
 				{/if}
-				{#each chatHttpStore.messages as msg (msg.id)}
+				{#each session.messages as msg (msg.id)}
 					{#if msg.role === 'user'}
 						<div class="flex justify-end">
 							<Chat.UserBubble content={msg.content} attachments={msg.attachments} />
@@ -155,18 +150,19 @@
 			{/snippet}
 
 			{#snippet input()}
-				<Chat.SmartInput
-					bind:value={inputValue}
-					disabled={chatHttpStore.sending}
-					placeholder="輸入訊息..."
-					models={[
-						{ value: 'gpt-4o', label: 'GPT-4o' },
-						{ value: 'claude-3-5', label: 'Claude 3.5 Sonnet' },
-						{ value: 'gemini-1-5', label: 'Gemini 1.5 Pro' }
-					]}
-					selectedModel="gpt-4o"
-					onSend={handleSend}
-				/>
+				{#key session}
+					<Chat.SmartInput
+						disabled={!session.id || session.sending}
+						placeholder="輸入訊息..."
+						models={[
+							{ value: 'gpt-4o', label: 'GPT-4o' },
+							{ value: 'claude-3-5', label: 'Claude 3.5 Sonnet' },
+							{ value: 'gemini-1-5', label: 'Gemini 1.5 Pro' }
+						]}
+						selectedModel="gpt-4o"
+						onSend={handleSend}
+					/>
+				{/key}
 			{/snippet}
 		</Chat.Layout>
 	</AppShell.Content>

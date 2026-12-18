@@ -1,6 +1,8 @@
-import { listen, TauriEvent, type UnlistenFn } from '@tauri-apps/api/event';
+import { emit, listen, TauriEvent, type UnlistenFn } from '@tauri-apps/api/event';
 import { Window } from '@tauri-apps/api/window';
 import { dropTail, getStatus } from '$lib/backend/http';
+import { watchConversation, type ConversationSelection } from '$lib/backend/conversation';
+import { loadHistory } from '$lib/backend/history';
 import { onChunk, onConnected, onDone, onError, onEvent, onStopped, onStopRequested, onTranscript } from '$lib/backend/ws';
 import type { ApprovalRequestedEventMessage, ApprovalStatus, ChatEntry, DelegateEntry, MessageEntry, SpeechSegmentEvent, ToolEntry } from '$lib/backend/types';
 
@@ -8,6 +10,30 @@ export type { ChatEntry, DelegateEntry, MessageEntry, ToolEntry };
 
 class ChatStore {
 	messages = $state<MessageEntry[]>([]);
+	conversation = $state<ConversationSelection | null>(null);
+	error = $state<string | null>(null);
+	greetingIndex = $state(0);
+	loading = $state(true);
+
+	get greetings() {
+		const current = this.conversation;
+		return current && current.greetings !== null && !this.messages.length ? current.greetings : [];
+	}
+
+	async open(selection: ConversationSelection) {
+		this.clearConversation();
+		this.conversation = selection;
+		if (selection.greetings === null) await this.reload(selection.id);
+		else this.loading = false;
+	}
+
+	private async reload(id: string) {
+		this.loading = true;
+		const messages = await loadHistory(id);
+		if (this.conversation?.id !== id) return;
+		this.messages = messages;
+		this.loading = false;
+	}
 
 	private inflight = $state<string[]>([]);
 
@@ -57,6 +83,7 @@ class ChatStore {
 			}),
 
 			onChunk((msg) => {
+				if (!this.inflight.includes(msg.request_id)) return;
 				const aid = this.currentAsstId(msg.request_id);
 				if (this.deferDisplay) {
 					this.deferredFull.set(aid, (this.deferredFull.get(aid) ?? '') + msg.content);
@@ -68,6 +95,8 @@ class ChatStore {
 			}),
 
 			onDone((msg) => {
+				if (!this.inflight.includes(msg.request_id)) return;
+				void emit('conversation-saved', { id: this.conversation!.id, source: 'ws' });
 				const aid = this.currentAsstId(msg.request_id);
 				if (this.deferDisplay) {
 					this.deferredFull.set(aid, msg.content);
@@ -154,6 +183,20 @@ class ChatStore {
 		]);
 
 		this.unlisteners = [
+			await watchConversation({
+				changing: () => this.clearConversation(),
+				selected: (selection) => this.open(selection).catch((e) => (this.error = String(e))),
+				profile: (selection) => {
+					this.conversation = selection;
+					this.greetingIndex = 0;
+				},
+				saved: ({ id, source }) => {
+					if (this.conversation?.id !== id) return;
+					this.conversation.greetings = null;
+					if (source === 'http' && !this.busy) void this.reload(id);
+				},
+				error: (message) => (this.error = message)
+			}),
 			unTranscript,
 			unChunk,
 			unDone,
@@ -172,6 +215,15 @@ class ChatStore {
 	destroy() {
 		for (const fn of this.unlisteners) fn();
 		this.unlisteners = [];
+		this.clearConversation();
+	}
+
+	private clearConversation() {
+		this.conversation = null;
+		this.error = null;
+		this.loading = true;
+		this.greetingIndex = 0;
+		this.messages = [];
 		this.clearTypewriter();
 		this.deferredFull.clear();
 		this.deferredDoneReqs.clear();

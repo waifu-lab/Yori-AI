@@ -1,72 +1,42 @@
-import { dropTail, getConversationMessages, listConversations, resolveAttachmentUrl, streamChat, type ConversationItem } from '$lib/backend/http';
-import type { ApprovalRequestedEventMessage, ApprovalStatus, Attachment, ChatEntry, DelegateEntry, MessageEntry, ToolEntry } from '$lib/backend/types';
-
-function normalizeAttachments(raw: unknown): Attachment[] | undefined {
-	if (!Array.isArray(raw) || raw.length === 0) return undefined;
-	return raw.map((a) => {
-		const att = a as Attachment;
-		return { ...att, url: resolveAttachmentUrl(att.url) };
-	});
-}
-
-type HistoryPart =
-	| { type: 'text'; text?: string }
-	| { type: 'tool-call'; toolCallId?: string; toolName?: string; name?: string; args?: unknown; arguments?: unknown }
-	| { type: 'tool-result'; toolCallId?: string; toolName?: string; name?: string; result?: unknown; error?: string }
-	| { type: string; [key: string]: unknown };
-
-function parseHistoryMessage(
-	m: {
-		id: string;
-		role: 'user' | 'assistant' | 'tool';
-		content?: string;
-		parts?: unknown[];
-		attachments?: unknown;
-	}
-): MessageEntry {
-	const parts = (m.parts as HistoryPart[] | undefined) ?? [];
-
-	if (m.role === 'tool') {
-		const toolCall = parts.find((part) => part.type === 'tool-call') as Extract<HistoryPart, { type: 'tool-call' }> | undefined;
-		const toolResult = parts.find((part) => part.type === 'tool-result') as Extract<HistoryPart, { type: 'tool-result' }> | undefined;
-		const toolArgs = toolCall?.arguments ?? toolCall?.args;
-		const result = toolResult?.result;
-		const error = toolResult?.error;
-
-		return {
-			id: toolCall?.toolCallId ?? toolResult?.toolCallId ?? m.id,
-			role: 'tool',
-			name: toolCall?.toolName ?? toolCall?.name ?? toolResult?.toolName ?? toolResult?.name ?? toolResult?.toolCallId ?? 'tool',
-			status: toolResult ? (error ? 'error' : 'success') : 'running',
-			args: typeof toolArgs === 'string' ? toolArgs : toolArgs != null ? JSON.stringify(toolArgs) : undefined,
-			result,
-			error,
-			pending: !toolResult
-		};
-	}
-
-	const content =
-		parts
-			.filter((part): part is Extract<HistoryPart, { type: 'text' }> => part.type === 'text')
-			.map((part) => part.text ?? '')
-			.join('') ||
-		m.content ||
-		'';
-
-	return {
-		id: m.id,
-		role: m.role,
-		content,
-		pending: false,
-		attachments: normalizeAttachments(m.attachments)
-	};
-}
+import { emit } from '@tauri-apps/api/event';
+import type { ConversationSelection } from '$lib/backend/conversation';
+import { loadHistory } from '$lib/backend/history';
+import { dropTail, listConversations, resolveAttachmentUrl, streamChat } from '$lib/backend/http';
+import type {
+	ApprovalRequestedEventMessage, ApprovalStatus, Attachment, ChatEntry, ConversationItem,
+	DelegateEntry, MessageEntry, ToolEntry
+} from '$lib/backend/types';
 
 export type { ChatEntry, ConversationItem, DelegateEntry, MessageEntry, ToolEntry };
 
-class ChatHttpStore {
+// History requests and stream callbacks belong to the session that started them.
+class ChatSession {
+	id = $state('');
+	characterName = $state<string | null>(null);
+	avatarUrl = $state<string | null>(null);
+	greetings = $state<string[]>([]);
+	greetingIndex = $state(0);
 	messages = $state<MessageEntry[]>([]);
 	sending = $state(false);
+	error = $state<string | null>(null);
+
+	updateProfile(selection: ConversationSelection) {
+		this.characterName = selection.name;
+		this.avatarUrl = selection.avatarUrl;
+		this.greetings = selection.greetings === null ? [] : selection.greetings;
+		this.greetingIndex = 0;
+	}
+
+	async open(selection: ConversationSelection) {
+		this.updateProfile(selection);
+		if (selection.greetings === null) await this.reload(selection.id);
+		this.id = selection.id;
+	}
+
+	async reload(id: string) {
+		this.greetings = [];
+		this.messages = await loadHistory(id);
+	}
 
 	private upsertToolCall(data: { name: string; arguments: string; id?: string; agent?: string }) {
 		const id = data.id ?? `tool-${crypto.randomUUID()}`;
@@ -188,58 +158,17 @@ class ChatHttpStore {
 		}
 	}
 
-	conversations = $state<ConversationItem[]>([]);
-	conversationsLoading = $state(false);
-	activeConversationId = $state<string | null>(null);
-
-	async loadConversations(q?: string) {
-		this.conversationsLoading = true;
-		try {
-			this.conversations = await listConversations(50, q);
-		} catch (e) {
-			console.error('[http] loadConversations:', e);
-		} finally {
-			this.conversationsLoading = false;
-		}
-	}
-
-	async selectConversation(id: string) {
-		if (this.activeConversationId === id) return;
-		this.activeConversationId = id;
-		this.messages = [];
-		try {
-			const history = await getConversationMessages(id);
-			this.messages = history.map<MessageEntry>((m) => parseHistoryMessage(m));
-		} catch (e) {
-			console.error('[http] loadMessages:', e);
-		}
-	}
-
-	newConversation() {
-		this.activeConversationId = crypto.randomUUID();
-		this.messages = [];
-	}
-
-	updateConversationTitle(conversationId: string, title: string) {
-		const idx = this.conversations.findIndex((c) => c.id === conversationId);
-		if (idx !== -1) {
-			this.conversations[idx] = { ...this.conversations[idx], title };
-		}
-	}
-
-	async send(content: string, attachments?: Attachment[], greeting?: number, greetingText?: string) {
+	async send(content: string, attachments?: Attachment[]) {
 		if (this.sending) return;
-
-		if (!this.activeConversationId) {
-			this.activeConversationId = crypto.randomUUID();
-		}
-		const convId = this.activeConversationId;
 
 		this.sending = true;
 
-		if (greetingText !== undefined) {
-			this.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: greetingText, pending: false });
+		let greeting: number | undefined;
+		if (this.greetings.length > 0) {
+			greeting = this.greetingIndex;
+			this.messages.push({ id: crypto.randomUUID(), role: 'assistant', content: this.greetings[greeting], pending: false });
 		}
+		this.greetings = [];
 
 		const userMsgId = crypto.randomUUID();
 		this.messages.push({
@@ -280,7 +209,7 @@ class ChatHttpStore {
 			return currentAsstId;
 		};
 
-		await streamChat(content, convId, {
+		await streamChat(content, this.id, {
 			onChunk: (chunk) => {
 				const id = ensureCurrentAsst();
 				const idx = this.messages.findIndex((m) => m.id === id);
@@ -302,7 +231,8 @@ class ChatHttpStore {
 				}
 				currentAsstId = null;
 				this.sending = false;
-				this.loadConversations();
+				chatHttpStore.loadConversations();
+				void emit('conversation-saved', { id: this.id, source: 'http' });
 			},
 			onError: (code, message) => {
 				console.error('[http-chat]', code, message);
@@ -339,10 +269,40 @@ class ChatHttpStore {
 						this.messages[idx] = { ...entry, content: dropTail(entry.content, evt.data.discard) };
 					}
 				} else if (evt.event === 'title_update') {
-					this.updateConversationTitle(evt.data.conversation_id, evt.data.title);
+					chatHttpStore.updateConversationTitle(evt.data.conversation_id, evt.data.title);
 				}
 			}
 		}, attachments, greeting);
+	}
+}
+
+class ChatHttpStore {
+	conversations = $state<ConversationItem[]>([]);
+	session = $state(new ChatSession());
+
+	async loadConversations() {
+		this.conversations = await listConversations(50);
+	}
+
+	clear() {
+		this.session = new ChatSession();
+	}
+
+	open(selection: ConversationSelection) {
+		const session = new ChatSession();
+		this.session = session;
+		return session.open(selection).catch((error) => (session.error = String(error)));
+	}
+
+	selectConversation(id: string) {
+		if (id !== this.session.id) {
+			return emit('open-conversation', this.conversations.find((item) => item.id === id));
+		}
+	}
+
+	updateConversationTitle(conversationId: string, title: string) {
+		const item = this.conversations.find((c) => c.id === conversationId);
+		if (item) item.title = title;
 	}
 }
 

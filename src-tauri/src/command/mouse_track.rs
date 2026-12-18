@@ -1,6 +1,7 @@
 use std::{thread, time::Duration};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::backend::{BackendWs, types::{ClientMsg, UserEventMsg}};
+use crate::core::state::AppState;
 
 const IDLE_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 
@@ -92,13 +93,21 @@ pub fn start_mouse_tracker<R: Runtime + 'static>(app: AppHandle<R>) {
                     is_idle = true;
                     let _ = app.emit("user-idle", ());
                     if let Some(ws) = app.try_state::<BackendWs>() {
-                        let _ = ws.send(ClientMsg::UserEvent(UserEventMsg { name: "idle".into(), data: serde_json::json!({}) }));
+                        let _ = ws.send(ClientMsg::UserEvent(UserEventMsg {
+                            conversation_id: app.state::<AppState>().get_conversation_id(),
+                            name: "idle".into(),
+                            data: serde_json::json!({}),
+                        }));
                     }
                 } else if !should_be_idle && is_idle {
                     is_idle = false;
                     let _ = app.emit("user-active", ());
                     if let Some(ws) = app.try_state::<BackendWs>() {
-                        let _ = ws.send(ClientMsg::UserEvent(UserEventMsg { name: "active".into(), data: serde_json::json!({}) }));
+                        let _ = ws.send(ClientMsg::UserEvent(UserEventMsg {
+                            conversation_id: app.state::<AppState>().get_conversation_id(),
+                            name: "active".into(),
+                            data: serde_json::json!({}),
+                        }));
                     }
                 }
             }

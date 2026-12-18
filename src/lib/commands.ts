@@ -20,6 +20,10 @@ export function setModelPath(path: string): Promise<void> {
 	return invoke('set_model_path', { path });
 }
 
+export function setCharacterModel(live2dDir: string | null): Promise<void> {
+	return invoke('set_character_model', { live2dDir });
+}
+
 export function getCurrentModelUrl(): Promise<string | null> {
 	return invoke('get_current_model_url');
 }

@@ -8,6 +8,7 @@ let Live2DModel_: typeof Live2DModelType;
 
 let app: Application | null = null;
 let currentModel: Live2DModelType | null = null;
+let modelLoad = 0;
 let modelNaturalWidth = 0;
 let modelNaturalHeight = 0;
 let initialized = false;
@@ -146,19 +147,32 @@ export function setModelTransform(scale: number, offsetX: number, offsetY: numbe
  * Load a Live2D model from a URL served by the local file server.
  * Sub-resources (moc3, textures, etc.) are resolved relatively by the engine.
  */
-export async function loadModelFromUrl(url: string): Promise<void> {
+export async function loadModelFromUrl(url: string | null): Promise<void> {
 	if (!app) throw new Error('PixiJS app not initialised');
 
+	const load = ++modelLoad;
 	if (currentModel) {
+		stopSpeaking();
 		cancelExpressionReset();
 		app.stage.removeChild(currentModel as Parameters<typeof app.stage.removeChild>[0]);
+		currentModel.destroy({ texture: true, baseTexture: true });
 		currentModel = null;
+	}
+	if (url === null) {
+		hasNativeLipSync = false;
+		await setLipsyncMode(true);
+		return;
 	}
 
 	const model = await Live2DModel_.from(url, {
 		autoHitTest: false,
 		autoFocus: false
 	} as Parameters<typeof Live2DModel_.from>[1]);
+
+	if (load !== modelLoad) {
+		model.destroy({ texture: true, baseTexture: true });
+		return;
+	}
 
 	model.anchor.set(0.5);
 	modelNaturalWidth = model.width;
@@ -535,6 +549,7 @@ function cancelLipsync(): void {
 }
 
 export function destroyApp(): void {
+	modelLoad++;
 	window.removeEventListener('resize', handleResize);
 	dprCleanup?.();
 	dprCleanup = null;

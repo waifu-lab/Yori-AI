@@ -21,6 +21,7 @@ pub struct Live2DServer {
     pub port: u16,
     pub model_dir: Arc<RwLock<Option<PathBuf>>>,
     pub last_model_url: Arc<RwLock<Option<String>>>,
+    character_model: RwLock<Option<PathBuf>>,
 }
 
 pub fn start_live2d_file_server() -> anyhow::Result<Live2DServer> {
@@ -36,7 +37,7 @@ pub fn start_live2d_file_server() -> anyhow::Result<Live2DServer> {
                 App::new()
                     .app_data(web::Data::new(dir))
                     // match all methods so OPTIONS preflight is handled inside serve_file
-                    .route("/{path:.*}", web::route().to(serve_file))
+                    .route("/{model}/{path:.*}", web::route().to(serve_file))
             })
             .listen(listener)
             .expect("failed to bind Live2D file server")
@@ -50,6 +51,7 @@ pub fn start_live2d_file_server() -> anyhow::Result<Live2DServer> {
         port,
         model_dir,
         last_model_url: Arc::new(RwLock::new(None)),
+        character_model: RwLock::new(None),
     })
 }
 
@@ -143,37 +145,69 @@ fn find_model_file(dir: &Path) -> Option<PathBuf> {
     None
 }
 
-#[tauri::command]
-pub async fn set_model_path(path: String, app: AppHandle) -> Result<(), String> {
-    let server = app.state::<Live2DServer>();
-    let input = PathBuf::from(&path);
-    let app_state = app.state::<AppState>();
-
-    let model_path = if input.is_dir() {
-        find_model_file(&input).ok_or_else(|| format!("No model JSON found in: {path}"))?
+fn resolve_model_path(path: &str) -> Result<PathBuf, String> {
+    let input = PathBuf::from(path);
+    if input.is_dir() {
+        find_model_file(&input).ok_or_else(|| format!("No model JSON found in: {path}"))
     } else if input.is_file() {
-        input
+        Ok(input)
     } else {
-        return Err(format!("Path does not exist: {path}"));
-    };
+        Err(format!("Path does not exist: {path}"))
+    }
+}
 
+fn show_model(app: &AppHandle, model_path: PathBuf) -> Result<(), String> {
+    let server = app.state::<Live2DServer>();
     let model_dir = model_path
         .parent()
         .map(PathBuf::from)
-        .ok_or_else(|| format!("Cannot determine parent directory of: {path}"))?;
+        .ok_or_else(|| format!("Cannot determine parent directory of: {}", model_path.display()))?;
 
     let filename = model_path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| format!("Cannot determine filename of: {path}"))?
+        .ok_or_else(|| format!("Cannot determine filename of: {}", model_path.display()))?
         .to_string();
 
     *server.model_dir.write() = Some(model_dir);
 
     let encoded = utf8_percent_encode(&filename, NON_ALPHANUMERIC).to_string();
-    let model_url = format!("http://127.0.0.1:{}/{}", server.port, encoded);
+    // Pixi caches textures by URL. Different models often use identical relative paths.
+    let model_url = format!("http://127.0.0.1:{}/{}/{}", server.port, uuid::Uuid::new_v4(), encoded);
 
     *server.last_model_url.write() = Some(model_url.clone());
+    app.emit("load-model", model_url).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_character_model(live2d_dir: Option<PathBuf>, app: AppHandle) -> Result<(), String> {
+    let server = app.state::<Live2DServer>();
+    let model = live2d_dir.as_deref().and_then(find_model_file);
+    let mut current = server.character_model.write();
+    if *current == model {
+        return Ok(());
+    }
+    if let Some(path) = &model {
+        show_model(&app, path.clone())?;
+    } else if let Some(shared) = app.state::<AppState>().get_live2d_model_path() {
+        show_model(&app, resolve_model_path(&shared)?)?;
+    } else {
+        *server.model_dir.write() = None;
+        *server.last_model_url.write() = None;
+        app.emit("load-model", ()).map_err(|e| e.to_string())?;
+    }
+    *current = model;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_model_path(path: String, app: AppHandle) -> Result<(), String> {
+    let model = resolve_model_path(&path)?;
+    let app_state = app.state::<AppState>();
+    let server = app.state::<Live2DServer>();
+    if server.character_model.read().is_none() {
+        show_model(&app, model)?;
+    }
 
     // Persist the original path so it can be restored on next launch
     app_state.set_live2d_model_path(Some(path.clone()));
@@ -182,7 +216,7 @@ pub async fn set_model_path(path: String, app: AppHandle) -> Result<(), String> 
         let _ = store.save();
     }
 
-    app.emit("load-model", model_url).map_err(|e| e.to_string())
+    Ok(())
 }
 
 #[tauri::command]

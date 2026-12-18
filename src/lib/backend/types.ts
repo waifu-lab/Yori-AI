@@ -601,9 +601,22 @@ export interface CharacterCardData {
 	extensions: Record<string, unknown>;
 }
 
+export interface ConversationItem {
+	id: string;
+	character: string | null;
+	title?: string;
+	created_at?: string;
+	updated_at?: string;
+	message_count?: number;
+}
+
+export type MemoryMode = 'companion' | 'story';
+
 export interface CharacterListItem {
 	id: string;
 	name: string;
+	memory_mode: MemoryMode;
+	live2d_dir: string | null;
 	avatar_url: string | null;
 	tags: string[];
 	creator: string;
@@ -615,6 +628,8 @@ export interface CharacterListItem {
 export interface CharacterDetail {
 	id: string;
 	name: string;
+	memory_mode: MemoryMode;
+	live2d_dir: string | null;
 	avatar_url: string | null;
 	active: boolean;
 	card: CharacterCardData;

@@ -1,4 +1,5 @@
 <script lang="ts">
+import { emit } from '@tauri-apps/api/event'
 import {
 	Button,
 	Character,
@@ -27,8 +28,10 @@ import {
 import type {
 	CharacterBookEntry,
 	CharacterCardData,
+	CharacterDetail,
 	CharacterListItem,
-	CharacterRelationship
+	CharacterRelationship,
+	MemoryMode
 } from '$lib/backend/types'
 
 type EditorTab =
@@ -127,6 +130,7 @@ let editorOpen = $state(false)
 let activeTab = $state<EditorTab>('basic')
 let editingId = $state<string | null>(null)
 let draftCard = $state<CharacterCardData>(emptyCard())
+let memoryMode = $state<MemoryMode>('companion')
 let savedSnapshot = $state('')
 let avatarPreview = $state<string | null>(null)
 let pendingAvatarBlob = $state<Blob | null>(null)
@@ -150,10 +154,11 @@ const filteredItems = $derived.by(() => {
 	)
 })
 
-const isDirty = $derived(
-	editorOpen &&
-		(JSON.stringify(draftCard) !== savedSnapshot || pendingAvatarBlob !== null)
-)
+function editorSnapshot() {
+	return JSON.stringify({ draftCard, memoryMode })
+}
+
+const isDirty = $derived(editorOpen && (editorSnapshot() !== savedSnapshot || pendingAvatarBlob !== null))
 
 const currentOverwrite = $derived(overwriteQueue[0] ?? null)
 
@@ -175,6 +180,7 @@ async function onToggleActive(item: CharacterListItem) {
 	try {
 		if (item.active) await deactivateCharacter()
 		else await activateCharacter(item.id)
+		await emit('active-character-changed')
 		await refresh()
 	} catch (e) {
 		error = String(e)
@@ -196,6 +202,7 @@ async function onConfirmDelete() {
 	error = null
 	try {
 		await deleteCharacter(deleteTarget.id)
+		if (deleteTarget.active) await emit('active-character-changed')
 		deleteTarget = null
 		await refresh()
 	} catch (e) {
@@ -263,7 +270,8 @@ async function resolveOverwrite(overwrite: boolean) {
 function openCreateEditor() {
 	editingId = null
 	draftCard = emptyCard()
-	savedSnapshot = JSON.stringify(draftCard)
+	memoryMode = 'companion'
+	savedSnapshot = editorSnapshot()
 	avatarPreview = null
 	pendingAvatarBlob = null
 	relationships = []
@@ -279,7 +287,8 @@ async function openEditEditor(item: CharacterListItem) {
 		const detail = await getCharacter(item.id)
 		editingId = detail.id
 		draftCard = structuredClone(detail.card)
-		savedSnapshot = JSON.stringify(draftCard)
+		memoryMode = detail.memory_mode
+		savedSnapshot = editorSnapshot()
 		avatarPreview = detail.avatar_url
 			? `${detail.avatar_url}?t=${Date.now()}`
 			: null
@@ -359,12 +368,15 @@ async function onSaveEditor() {
 	}
 	saving = true
 	try {
-		let saved: { id: string; card: CharacterCardData }
+		let saved: CharacterDetail
 		if (editingId) {
-			saved = await updateCharacter(editingId, draftCard)
+			saved = await updateCharacter(editingId, draftCard, memoryMode)
 		} else {
 			saved = await createCharacter(draftCard)
 			editingId = saved.id
+			if (saved.memory_mode !== memoryMode) {
+				saved = await updateCharacter(saved.id, draftCard, memoryMode)
+			}
 			if (pendingAvatarBlob) {
 				await uploadCharacterAvatar(saved.id, pendingAvatarBlob)
 				if (avatarPreview?.startsWith('blob:')) {
@@ -373,8 +385,9 @@ async function onSaveEditor() {
 				pendingAvatarBlob = null
 			}
 		}
+		await emit('character-updated', saved.id)
 		draftCard = structuredClone(saved.card)
-		savedSnapshot = JSON.stringify(draftCard)
+		savedSnapshot = editorSnapshot()
 		editorOpen = false
 		await refresh()
 	} catch (e) {
@@ -610,6 +623,8 @@ onMount(refresh)
 				<Field label="名稱" required>
 					<Input bind:value={draftCard.name} placeholder="輸入角色名稱" />
 				</Field>
+
+				<Character.MemoryMode bind:value={memoryMode} />
 
 				<Field label="描述 (description)">
 					<Textarea bind:value={draftCard.description} rows={4} class="overflow-y-auto" placeholder="外貌、背景與設定…" />
