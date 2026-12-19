@@ -9,6 +9,7 @@
 	import { filesToAttachments } from '$lib/backend/attachments';
 
 	let toolPanelOpen = $state(false);
+	let layout = $state<ReturnType<typeof Chat.Layout>>();
 	const session = $derived(chatHttpStore.session);
 
 	function reportActivity() {
@@ -44,7 +45,10 @@
 		const current = session;
 		reportActivity();
 		const attachments = files?.length ? await filesToAttachments(files) : undefined;
-		if (current === session) await current.send(value.trim(), attachments);
+		if (current === session) {
+			layout?.scrollToBottom(false);
+			await current.send(value.trim(), attachments);
+		}
 	}
 
 	async function handleApprovalDecide(id: string, actionHash: string, approve: boolean) {
@@ -74,7 +78,10 @@
 	</AppShell.Sidebar>
 
 	<AppShell.Content>
-		<Chat.Layout hasMessages={session.messages.length > 0 || session.greetings.length > 0 || session.error !== null}>
+		<Chat.Layout
+			bind:this={layout}
+			hasMessages={session.messages.length > 0 || session.greetings.length > 0 || session.error !== null}
+		>
 			{#snippet header()}
 				<div class="flex w-full items-center gap-3 py-2">
 					{#if session.id}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
+	import { AutoScroll } from '../../utils/autoScroll.svelte.js';
 
 	interface Props {
 		messages?: Snippet;
@@ -12,14 +13,10 @@
 
 	let { messages, input, header, empty, hasMessages = true, class: className = '' }: Props = $props();
 
-	let scrollEl: HTMLDivElement | undefined = $state();
+	const autoScroll = new AutoScroll();
 
 	export function scrollToBottom(smooth = true) {
-		if (!scrollEl) return;
-		scrollEl.scrollTo({
-			top: scrollEl.scrollHeight,
-			behavior: smooth ? 'smooth' : 'instant'
-		});
+		autoScroll.scrollToBottom(smooth);
 	}
 </script>
 
@@ -30,13 +27,15 @@
 		</div>
 	{/if}
 
-	<div bind:this={scrollEl} class="flex-1 space-y-6 overflow-y-auto px-4 py-4">
+	<div bind:this={autoScroll.scrollEl} onscroll={autoScroll.onscroll} class="flex-1 overflow-y-auto px-4 py-4">
 		{#if !hasMessages && empty}
 			<div class="flex h-full items-center justify-center">
 				{@render empty()}
 			</div>
 		{:else if messages}
-			{@render messages()}
+			<div bind:this={autoScroll.contentEl} class="space-y-6">
+				{@render messages()}
+			</div>
 		{/if}
 	</div>
 

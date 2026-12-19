@@ -8,6 +8,7 @@
 	import { filesToAttachments } from '$lib/backend/attachments';
 
 	let sending = $state(false);
+	let layout = $state<ReturnType<typeof FloatingChatLayout.Root>>();
 	const conversation = $derived(chatStore.conversation);
 
 	let speaking = $state(false);
@@ -80,13 +81,14 @@
 				chatStore.addGreetingMessage(chatStore.greetings[greeting]);
 			}
 			chatStore.addUserMessage(requestId, value.trim(), localAtts);
+			layout?.scrollToBottom(false);
 		} finally {
 			sending = false;
 		}
 	}
 </script>
 
-<FloatingChatLayout.Root>
+<FloatingChatLayout.Root bind:this={layout}>
 	{#snippet header()}
 		<div class="flex items-center gap-2 px-4 py-3">
 			{#if conversation}
