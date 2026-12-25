@@ -3,46 +3,11 @@ import { AppShell, SettingsLayout, Sidebar } from '@waifu/ui'
 import { page } from '$app/state'
 import type { LayoutProps } from './$types'
 
-const settingsNav = [
-	{
-		href: '/settings',
-		label: '一般',
-		icon: 'icon-[material-symbols--settings-outline-rounded]'
-	},
-	{
-		href: '/settings/characters',
-		label: '角色',
-		icon: 'icon-[material-symbols--id-card-outline-rounded]'
-	},
-	{
-		href: '/settings/ai',
-		label: 'AI 模型',
-		icon: 'icon-[material-symbols--smart-toy-outline-rounded]'
-	},
+const advancedNav = [
 	{
 		href: '/settings/context',
 		label: 'Context',
 		icon: 'icon-[material-symbols--article-outline-rounded]'
-	},
-	{
-		href: '/settings/proactive',
-		label: '主動互動',
-		icon: 'icon-[material-symbols--favorite-outline-rounded]'
-	},
-	{
-		href: '/settings/reminders',
-		label: '提醒',
-		icon: 'icon-[material-symbols--alarm-outline-rounded]'
-	},
-	{
-		href: '/settings/voice',
-		label: '語音',
-		icon: 'icon-[material-symbols--mic-outline-rounded]'
-	},
-	{
-		href: '/settings/live2d',
-		label: 'Live2D',
-		icon: 'icon-[material-symbols--person-outline-rounded]'
 	},
 	{
 		href: '/settings/platforms',
@@ -85,6 +50,49 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--shield-outline-rounded]'
 	},
 	{
+		href: '/settings/debug',
+		label: 'Debug',
+		icon: 'icon-[material-symbols--bug-report-outline-rounded]'
+	}
+]
+
+const settingsNav = [
+	{
+		href: '/settings',
+		label: '一般',
+		icon: 'icon-[material-symbols--settings-outline-rounded]'
+	},
+	{
+		href: '/settings/characters',
+		label: '角色',
+		icon: 'icon-[material-symbols--id-card-outline-rounded]'
+	},
+	{
+		href: '/settings/ai',
+		label: 'AI 模型',
+		icon: 'icon-[material-symbols--smart-toy-outline-rounded]'
+	},
+	{
+		href: '/settings/proactive',
+		label: '主動互動',
+		icon: 'icon-[material-symbols--favorite-outline-rounded]'
+	},
+	{
+		href: '/settings/reminders',
+		label: '提醒',
+		icon: 'icon-[material-symbols--alarm-outline-rounded]'
+	},
+	{
+		href: '/settings/voice',
+		label: '語音',
+		icon: 'icon-[material-symbols--mic-outline-rounded]'
+	},
+	{
+		href: '/settings/live2d',
+		label: 'Live2D',
+		icon: 'icon-[material-symbols--person-outline-rounded]'
+	},
+	{
 		href: '/settings/memory',
 		label: '記憶',
 		icon: 'icon-[material-symbols--psychology-outline-rounded]'
@@ -95,9 +103,10 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--palette-outline]'
 	},
 	{
-		href: '/settings/debug',
-		label: 'Debug',
-		icon: 'icon-[material-symbols--bug-report-outline-rounded]'
+		href: '/settings/advanced',
+		label: '進階',
+		icon: 'icon-[material-symbols--tune-rounded]',
+		children: advancedNav
 	},
 	{
 		href: '/settings/about',
@@ -109,7 +118,7 @@ const settingsNav = [
 let { children }: LayoutProps = $props()
 
 const currentNav = $derived(
-	settingsNav
+	[...settingsNav, ...advancedNav]
 		.toSorted((a, b) => b.href.length - a.href.length)
 		.find(
 			(n) =>

@@ -21,13 +21,12 @@
 
 	let expanded = $state<Record<string, boolean>>({});
 
-	function toggleExpanded(href: string) {
-		expanded[href] = !expanded[href];
+	function isActive(item: NavItem): boolean {
+		return currentPath === item.href || (item.children?.some(isActive) ?? false);
 	}
 
-	function isActive(href: string, hasChildren = false) {
-		if (hasChildren) return currentPath === href || currentPath.startsWith(href + '/');
-		return currentPath === href;
+	function isExpanded(item: NavItem): boolean {
+		return expanded[item.href] ?? isActive(item);
 	}
 </script>
 
@@ -44,17 +43,19 @@
 				{#if item.children?.length}
 					<button
 						type="button"
-						onclick={() => toggleExpanded(item.href)}
+						aria-expanded={isExpanded(item)}
+						onclick={() => (expanded[item.href] = !isExpanded(item))}
 						class="group duration-fast flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm
-              font-semibold transition-colors
-              {isActive(item.href, true)
+              font-medium transition-colors
+              {isActive(item) && !isExpanded(item)
 							? 'bg-elevated text-foreground'
 							: 'text-muted-foreground hover:bg-elevated hover:text-foreground'}"
 					>
-
+						<span class="{item.icon} h-5 w-5 shrink-0"></span>
+						{item.label}
 						<svg
-							class="text-faint duration-fast h-4 w-4 transition-transform"
-							class:rotate-180={expanded[item.href]}
+							class="text-faint duration-fast ml-auto h-4 w-4 transition-transform"
+							class:rotate-180={isExpanded(item)}
 							viewBox="0 0 16 16"
 							fill="none"
 						>
@@ -68,7 +69,7 @@
 						</svg>
 					</button>
 
-					{#if expanded[item.href]}
+					{#if isExpanded(item)}
 						<ul class="border-elevated mt-0.5 ml-4 flex flex-col gap-0.5 border-l-2 pl-3">
 							{#each item.children as child (child.href)}
 								<li>
@@ -76,7 +77,7 @@
 										href={child.href}
 										class="duration-fast relative flex items-center gap-2.5 rounded-sm px-3 py-2
                       text-sm transition-colors
-                      {isActive(child.href)
+                      {isActive(child)
 											? 'bg-elevated text-foreground font-medium'
 											: 'text-muted-foreground hover:bg-elevated hover:text-foreground'}"
 									>
@@ -92,7 +93,7 @@
 						href={item.href}
 						class="duration-fast flex items-center gap-3 rounded-md px-3 py-2.5 text-sm
               font-medium transition-colors
-              {isActive(item.href)
+              {isActive(item)
 							? 'bg-elevated text-foreground'
 							: 'text-muted-foreground hover:bg-elevated hover:text-foreground'}"
 					>
