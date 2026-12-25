@@ -18,6 +18,8 @@
     "core:window:allow-set-position",
     "core:window:allow-outer-position",
     "store:default",
-    "dialog:default"
+    "dialog:default",
+    "process:allow-restart",
+    "updater:default"
   ]
 }

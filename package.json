@@ -26,7 +26,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.4.11",
     "@fontsource/fira-mono": "^5.0.0",
-    "@sveltejs/adapter-auto": "catalog:",
+    "@sveltejs/adapter-static": "^3.0.10",
     "@sveltejs/kit": "catalog:",
     "@sveltejs/vite-plugin-svelte": "catalog:",
     "@tailwindcss/typography": "catalog:",
@@ -50,7 +50,9 @@
     "@iconify/tailwind4": "catalog:",
     "@tauri-apps/api": "catalog:",
     "@tauri-apps/plugin-dialog": "catalog:",
+    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-store": "catalog:",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@waifu/ui": "workspace:*",
     "axios": "^1.15.2",
     "pixi.js": "8",

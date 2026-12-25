@@ -2,7 +2,9 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { emit, listen, type UnlistenFn } from '@tauri-apps/api/event';
 	import { getCurrentWindow, PhysicalPosition, Window } from '@tauri-apps/api/window';
+	import { check, type Update } from '@tauri-apps/plugin-updater';
 	import { Chat, GalDialogue } from '@waifu/ui';
+	import UpdateCard from '$lib/UpdateCard.svelte';
 	import {
 		isBackendConnected,
 		onChunk,
@@ -225,6 +227,12 @@
 		window.addEventListener('mousemove', onMouseMove);
 		window.addEventListener('mouseup', onMouseUp);
 	}
+
+	let update = $state.raw<Update | null>(null);
+
+	onMount(async () => {
+		if (!import.meta.env.DEV) update = await check().catch(() => null);
+	});
 
 	onMount(async () => {
 		await vadStore.init();
@@ -466,7 +474,7 @@
 	<GalDialogue bind:open={dialogueOpen} {...dialogue} />
 </div>
 
-{#if approvals.length > 0}
+{#if approvals.length > 0 || update}
 	<section class="approval-overlay">
 		{#each approvals as approval (approval.id)}
 			<article class="approval-item">
@@ -488,6 +496,11 @@
 				{/if}
 			</article>
 		{/each}
+		{#if update}
+			<article class="approval-item">
+				<UpdateCard {update} onDismiss={() => (update = null)} />
+			</article>
+		{/if}
 	</section>
 {/if}
 

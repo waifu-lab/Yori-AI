@@ -1,10 +1,10 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "ai-vtuber-launcher",
-  "version": "0.0.1",
+  "productName": "Yori AI",
+  "version": "../package.json",
   "identifier": "com.lumina.dream-whisper.ai-vtuber-launcher",
   "build": {
-    "frontendDist": "../src",
+    "frontendDist": "../build",
     "devUrl": "http://localhost:8080",
     "beforeDevCommand": "pnpm dev",
     "beforeBuildCommand": "pnpm build"
@@ -12,6 +12,20 @@
   "app": {
     "macOSPrivateApi": true,
     "windows": [
+      {
+        "label": "live2d-preview",
+        "title": "Live2D",
+        "width": 400,
+        "height": 600,
+        "resizable": true,
+        "transparent": true,
+        "decorations": false,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "url": "live2d",
+        "visible": false
+      },
       {
         "label": "main",
         "title": "Yori AI Dashboard",
@@ -55,24 +69,10 @@
         "resizable": true,
         "visible": false,
         "dragDropEnabled": false
-      },
-      {
-        "label": "live2d-preview",
-        "title": "Live2D",
-        "width": 400,
-        "height": 600,
-        "resizable": true,
-        "transparent": true,
-        "decorations": false,
-        "shadow": false,
-        "alwaysOnTop": true,
-        "skipTaskbar": true,
-        "url": "live2d",
-        "visible": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' ipc: http://ipc.localhost; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:*; img-src 'self' asset: http://asset.localhost blob: data: http://asset.localhost http://127.0.0.1:* http://localhost:*; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; font-src 'self' data:;",
+      "csp": "default-src 'self' 'unsafe-inline' 'unsafe-eval' ipc: http://ipc.localhost; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* http://localhost:*; img-src 'self' asset: http://asset.localhost blob: data: http://asset.localhost http://127.0.0.1:* http://localhost:*; media-src 'self' blob: data: http://127.0.0.1:* http://localhost:*; font-src 'self' data:;",
       "assetProtocol": {
         "enable": true,
         "scope": {
@@ -92,7 +92,8 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -100,5 +101,13 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUyNDI2NEVCN0I2NEZBMjIKUldRaSttUjc2MlJDVXN5VXZuanBtK3NSdGlKeXZaenp4YmNBWFVKazJnUGpsT1ozckRjR0V0TkgK",
+      "endpoints": [
+        "https://github.com/waifu-lab/Yori-AI/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

@@ -5,6 +5,9 @@ on:
     tags:
       - "waifu-node-*"
 
+permissions:
+  contents: write
+
 jobs:
   build:
     strategy:
@@ -76,3 +79,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: ${{ matrix.artifact }}
+          # Yori 的自動更新讀取「最新」release，不能被 waifu-node 佔用
+          make_latest: false
