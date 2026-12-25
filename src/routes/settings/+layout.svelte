@@ -30,6 +30,11 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--favorite-outline-rounded]'
 	},
 	{
+		href: '/settings/reminders',
+		label: '提醒',
+		icon: 'icon-[material-symbols--alarm-outline-rounded]'
+	},
+	{
 		href: '/settings/voice',
 		label: '語音',
 		icon: 'icon-[material-symbols--mic-outline-rounded]'

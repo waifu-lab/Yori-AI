@@ -721,6 +721,30 @@ export interface CharacterDetail {
 	card: CharacterCardData;
 }
 
+export type ReminderKind = 'reminder' | 'llm';
+export type ReminderScheduleType = 'at' | 'every' | 'cron';
+
+export interface ReminderItem {
+	id: string;
+	name: string;
+	kind: ReminderKind | 'shell';
+	command: string;
+	schedule_type: ReminderScheduleType;
+	schedule: string;
+	timezone: string | null;
+	next_run_at: string | null;
+	source: string | null;
+	enabled: boolean;
+}
+
+export interface ReminderPayload {
+	kind: ReminderKind;
+	command: string;
+	schedule_type: ReminderScheduleType;
+	schedule: string;
+	timezone: string;
+}
+
 export interface CharacterImportResult {
 	id: string;
 	name: string;

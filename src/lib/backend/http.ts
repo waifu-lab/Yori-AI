@@ -24,6 +24,8 @@ import type {
 	MemoryMode,
 	MoodState,
 	PluginItem,
+	ReminderItem,
+	ReminderPayload,
 	StatusData,
 	ToolCallAuditItem,
 	ToolInfo,
@@ -296,6 +298,58 @@ export async function updateGatewayConfig(
 export async function listWorkers(): Promise<WorkerStatus[]> {
 	const base = await getHttpBase()
 	return jsonOrThrow<WorkerStatus[]>(await fetch(`${base}/workers`))
+}
+
+export async function listReminders(): Promise<ReminderItem[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ReminderItem[]>(await fetch(`${base}/cron`))
+}
+
+export async function createReminder(
+	payload: ReminderPayload & { name: string }
+): Promise<ReminderItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ReminderItem>(
+		await fetch(`${base}/cron`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		})
+	)
+}
+
+export async function updateReminder(
+	id: string,
+	payload: ReminderPayload
+): Promise<ReminderItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ReminderItem>(
+		await fetch(`${base}/cron/${encodeURIComponent(id)}`, {
+			method: 'PATCH',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		})
+	)
+}
+
+export async function setReminderEnabled(
+	id: string,
+	enabled: boolean
+): Promise<ReminderItem> {
+	const base = await getHttpBase()
+	return jsonOrThrow<ReminderItem>(
+		await fetch(
+			`${base}/cron/${encodeURIComponent(id)}/${enabled ? 'enable' : 'disable'}`,
+			{ method: 'POST' }
+		)
+	)
+}
+
+export async function deleteReminder(id: string): Promise<void> {
+	const base = await getHttpBase()
+	await throwIfNotOk(
+		await fetch(`${base}/cron/${encodeURIComponent(id)}`, { method: 'DELETE' })
+	)
 }
 
 export interface MCPServerItem {
