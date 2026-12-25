@@ -12,6 +12,7 @@ import {
 } from '$lib/backend/http'
 import type { ApprovalItem, ToolCallAuditItem } from '$lib/backend/types'
 import { onEvent } from '$lib/backend/ws'
+import PermissionsCard from './PermissionsCard.svelte'
 
 let paused = $state(false)
 let pauseBusy = $state(false)
@@ -137,6 +138,8 @@ onDestroy(() => {
 	{#if error}
 		<p class="text-danger text-xs">{error}</p>
 	{/if}
+
+	<PermissionsCard />
 
 	<Setting.Card
 		title="待確認工具呼叫"

@@ -8,6 +8,7 @@
 		enablePlugin,
 		disablePlugin,
 		uninstallPlugin,
+		updatePluginConfig,
 		type PluginItem,
 		type AvailablePluginItem
 	} from '$lib/backend/http';
@@ -65,6 +66,38 @@
 		try {
 			await installPlugin(selectedPlugin, cfg);
 			dialogOpen = false;
+			await refresh();
+		} catch (e) {
+			formError = String(e);
+		} finally {
+			submitting = false;
+		}
+	}
+
+	let configTarget = $state<PluginItem | null>(null);
+	let configOpen = $state(false);
+
+	function openConfigDialog(item: PluginItem) {
+		configTarget = item;
+		configText = JSON.stringify(item.config ?? {}, null, 2);
+		formError = null;
+		configOpen = true;
+	}
+
+	async function onSaveConfig() {
+		if (!configTarget) return;
+		formError = null;
+		let cfg: Record<string, unknown>;
+		try {
+			cfg = JSON.parse(configText);
+		} catch {
+			formError = 'config 必須是合法的 JSON';
+			return;
+		}
+		submitting = true;
+		try {
+			await updatePluginConfig(configTarget.name, cfg);
+			configOpen = false;
 			await refresh();
 		} catch (e) {
 			formError = String(e);
@@ -132,6 +165,7 @@
 							{item.enabled ? '停用' : '啟用'}
 						</Button>
 					{/if}
+					<Button variant="ghost" onclick={() => openConfigDialog(item)}>設定</Button>
 					<Button variant="danger" onclick={() => uninstall(item)}>解除安裝</Button>
 				</div>
 			{/snippet}
@@ -172,6 +206,24 @@
 		</div>
 	{/if}
 </div>
+
+<Dialog bind:open={configOpen} title={`外掛設定：${configTarget?.name ?? ''}`} size="md">
+	<div class="flex flex-col gap-3">
+		<Field label="設定 (JSON)">
+			<Textarea bind:value={configText} rows={10} />
+		</Field>
+		{#if formError}
+			<p class="text-destructive text-xs">{formError}</p>
+		{/if}
+	</div>
+
+	{#snippet footer()}
+		<Button variant="ghost" onclick={() => (configOpen = false)} disabled={submitting}>取消</Button>
+		<Button variant="primary" onclick={onSaveConfig} disabled={submitting}>
+			{submitting ? '儲存中…' : '儲存'}
+		</Button>
+	{/snippet}
+</Dialog>
 
 <Dialog bind:open={dialogOpen} title="安裝外掛" size="md">
 	<div class="flex flex-col gap-3">

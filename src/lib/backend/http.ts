@@ -16,6 +16,7 @@ import type {
 	ConfigUpdate,
 	ConversationItem,
 	EventMessage,
+	GatewayRuntimeConfig,
 	MemoryConflict,
 	MemoryFactHistoryEntry,
 	MemoryFactsResponse,
@@ -26,7 +27,8 @@ import type {
 	StatusData,
 	ToolCallAuditItem,
 	ToolInfo,
-	WaifuConfig
+	WaifuConfig,
+	WorkerStatus
 } from './types'
 
 export type { Attachment, ConversationItem, PluginItem }
@@ -268,6 +270,34 @@ export async function setConfig(
 	)
 }
 
+export async function getGatewayConfig(): Promise<GatewayRuntimeConfig> {
+	const base = await getHttpBase()
+	const res = await jsonOrThrow<{ config: GatewayRuntimeConfig }>(
+		await fetch(`${base}/gateway/config`)
+	)
+	return res.config
+}
+
+/** 內容會與現有設定合併，需重新啟動後端才會生效 */
+export async function updateGatewayConfig(
+	patch: GatewayRuntimeConfig
+): Promise<GatewayRuntimeConfig> {
+	const base = await getHttpBase()
+	const res = await jsonOrThrow<{ config: GatewayRuntimeConfig }>(
+		await fetch(`${base}/gateway/config`, {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(patch)
+		})
+	)
+	return res.config
+}
+
+export async function listWorkers(): Promise<WorkerStatus[]> {
+	const base = await getHttpBase()
+	return jsonOrThrow<WorkerStatus[]>(await fetch(`${base}/workers`))
+}
+
 export interface MCPServerItem {
 	name: string
 	type: string
@@ -279,7 +309,8 @@ export interface AddMCPPayload {
 	type: 'stdio' | 'sse'
 	command?: string[]
 	url?: string
-	config?: Record<string, unknown>
+	env?: Record<string, string>
+	headers?: Record<string, string>
 }
 
 export class HttpError extends Error {
@@ -387,6 +418,20 @@ export async function installPlugin(
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify({ plugin_name, config })
+		})
+	)
+}
+
+export async function updatePluginConfig(
+	name: string,
+	config: Record<string, unknown>
+): Promise<{ status: string; name: string }> {
+	const base = await getHttpBase()
+	return jsonOrThrow(
+		await fetch(`${base}/plugins/${encodeURIComponent(name)}/config`, {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ config })
 		})
 	)
 }

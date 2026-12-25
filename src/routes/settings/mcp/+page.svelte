@@ -74,9 +74,9 @@
 		}
 		if (form.config.trim()) {
 			try {
-				payload.config = JSON.parse(form.config);
+				payload[form.type === 'stdio' ? 'env' : 'headers'] = JSON.parse(form.config);
 			} catch {
-				formError = 'config 必須是合法的 JSON';
+				formError = '環境變數 / Headers 必須是合法的 JSON';
 				return;
 			}
 		}
@@ -178,8 +178,8 @@
 			</Field>
 		{/if}
 
-		<Field label="額外設定 (JSON，可選)">
-			<Textarea bind:value={form.config} placeholder={'{\n  "env": { "KEY": "value" }\n}'} rows={4} />
+		<Field label={form.type === 'stdio' ? '環境變數 (JSON，可選)' : 'Headers (JSON，可選)'}>
+			<Textarea bind:value={form.config} placeholder={'{\n  "KEY": "value"\n}'} rows={4} />
 		</Field>
 
 		{#if formError}

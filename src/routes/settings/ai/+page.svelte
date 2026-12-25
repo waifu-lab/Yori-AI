@@ -1,12 +1,11 @@
 <script lang="ts">
-import { Button, Field, Input, Setting, Switch } from '@waifu/ui'
+import { Button, Field, Input, Select, Setting, Switch } from '@waifu/ui'
 import { onMount } from 'svelte'
 import {
 	configToProvider,
 	defaultProviderConfig,
 	nullableNumber,
 	nullableString,
-	numberValue,
 	providerToConfig,
 	requiredString,
 	utilityProviderToConfig,
@@ -15,10 +14,23 @@ import {
 import { batchUpdateConfig, getAllConfig } from '$lib/backend/http'
 import type { ProviderConfig } from '$lib/backend/types'
 
-type ProviderForm = Omit<ProviderConfig, 'base_url' | 'max_tokens'> & {
+type ProviderForm = Omit<
+	ProviderConfig,
+	'base_url' | 'temperature' | 'max_tokens' | 'reasoning_effort'
+> & {
 	base_url: string
+	temperature: string | number
 	max_tokens: string | number
+	reasoning_effort: string
 }
+
+const providerOptions = [
+	{ value: 'openai', label: 'OpenAI' },
+	{ value: 'anthropic', label: 'Claude (Anthropic)' },
+	{ value: 'google', label: 'Gemini (Google)' },
+	{ value: 'openai_compatible', label: 'OpenAI 相容（DeepSeek、OpenRouter 等）' },
+	{ value: 'ollama', label: 'Ollama' }
+]
 
 let provider = $state<ProviderForm>(providerToForm(defaultProviderConfig))
 let utilityProvider = $state<ProviderForm>(
@@ -39,8 +51,9 @@ function providerToForm(
 		api_key: merged.api_key,
 		base_url: merged.base_url ?? '',
 		model: merged.model,
-		temperature: merged.temperature,
-		max_tokens: merged.max_tokens ?? ''
+		temperature: merged.temperature ?? '',
+		max_tokens: merged.max_tokens ?? '',
+		reasoning_effort: merged.reasoning_effort ?? ''
 	}
 }
 
@@ -51,14 +64,14 @@ function cleanProvider(
 	const providerName = requiredString(form.provider)
 	const apiKey = requiredString(form.api_key)
 	const model = requiredString(form.model)
-	const temperature = numberValue(form.temperature, Number.NaN)
+	const baseUrl = nullableString(form.base_url)
 	const maxTokens = nullableNumber(form.max_tokens)
 
 	if (!providerName) {
-		error = `請輸入${label} provider`
+		error = `請選擇${label} provider`
 		return null
 	}
-	if (!apiKey) {
+	if (!apiKey && !['ollama', 'openai_compatible'].includes(providerName)) {
 		error = `請輸入${label} API key`
 		return null
 	}
@@ -66,8 +79,8 @@ function cleanProvider(
 		error = `請輸入${label} model`
 		return null
 	}
-	if (!Number.isFinite(temperature)) {
-		error = `${label} temperature 必須是數字`
+	if (providerName === 'openai_compatible' && !baseUrl) {
+		error = `${label} provider 為 OpenAI 相容時必須填 Base URL`
 		return null
 	}
 	if (maxTokens !== null && maxTokens <= 0) {
@@ -78,10 +91,11 @@ function cleanProvider(
 	return {
 		provider: providerName,
 		api_key: apiKey,
-		base_url: nullableString(form.base_url),
+		base_url: baseUrl,
 		model,
-		temperature,
-		max_tokens: maxTokens
+		temperature: nullableNumber(form.temperature),
+		max_tokens: maxTokens,
+		reasoning_effort: nullableString(form.reasoning_effort)
 	}
 }
 
@@ -146,7 +160,7 @@ onMount(loadConfig)
 	<Setting.Card
 		title="主要模型供應商"
 		icon="icon-[material-symbols--smart-toy-outline-rounded]"
-		description="設定主要對話模型的 provider、模型名稱與 API 連線資訊"
+		description="設定主要對話模型；更換 provider、API key 或 Base URL 後需重新啟動後端"
 	>
 		<div class="flex flex-col gap-3">
 			{#if loading}
@@ -154,22 +168,25 @@ onMount(loadConfig)
 			{:else}
 				<div class="grid gap-3 md:grid-cols-2">
 					<Field label="Provider" required>
-						<Input bind:value={provider.provider} placeholder="openai" />
+						<Select options={providerOptions} bind:value={provider.provider} placeholder="選擇 provider" />
 					</Field>
 					<Field label="Model" required>
-						<Input bind:value={provider.model} placeholder="gpt-4o" />
+						<Input bind:value={provider.model} placeholder="gpt-6.3-astra、claude-opus-5-6…" />
 					</Field>
-					<Field label="API Key" required>
+					<Field label="API Key" hint="Ollama 與 OpenAI 相容可留空">
 						<Input type="password" bind:value={provider.api_key} placeholder="sk-..." />
 					</Field>
-					<Field label="Base URL" hint="自訂 provider 可填；空白會保存為 null">
-						<Input bind:value={provider.base_url} placeholder="https://api.openai.com/v1/chat/completions" />
+					<Field label="Base URL" hint="官方服務請留空；OpenAI 相容必填完整的 chat/completions 網址">
+						<Input bind:value={provider.base_url} placeholder="https://api.deepseek.com/chat/completions" />
 					</Field>
-					<Field label="Temperature" required>
-						<Input type="number" step="0.1" bind:value={provider.temperature} />
+					<Field label="Temperature" hint="空白代表不送，由模型決定；GPT-6.3、Opus 5.6 等模型請留空">
+						<Input type="number" step="0.1" min="0" bind:value={provider.temperature} />
 					</Field>
 					<Field label="Max Tokens" hint="空白代表不限制">
 						<Input type="number" min="1" bind:value={provider.max_tokens} />
+					</Field>
+					<Field label="思考強度" hint="空白代表由模型決定；常見值 low、medium、high，依模型而定">
+						<Input bind:value={provider.reasoning_effort} placeholder="medium" />
 					</Field>
 				</div>
 			{/if}
@@ -179,7 +196,7 @@ onMount(loadConfig)
 	<Setting.Card
 		title="輔助模型供應商"
 		icon="icon-[material-symbols--bolt-outline-rounded]"
-		description="可選的 utility provider，用於較輕量或工具型模型呼叫"
+		description="可選的 utility provider，用於摘要、標題等較輕量的呼叫；變更後需重新啟動後端"
 	>
 		<div class="flex flex-col gap-3">
 			<Switch id="utility-provider-toggle" label="啟用輔助模型供應商" bind:checked={utilityEnabled} disabled={loading} />
@@ -187,22 +204,25 @@ onMount(loadConfig)
 			{#if utilityEnabled && !loading}
 				<div class="grid gap-3 md:grid-cols-2">
 					<Field label="Provider" required>
-						<Input bind:value={utilityProvider.provider} placeholder="openai" />
+						<Select options={providerOptions} bind:value={utilityProvider.provider} placeholder="選擇 provider" />
 					</Field>
 					<Field label="Model" required>
-						<Input bind:value={utilityProvider.model} placeholder="gpt-4o" />
+						<Input bind:value={utilityProvider.model} placeholder="gpt-6.3-astra、claude-opus-5-6…" />
 					</Field>
-					<Field label="API Key" required>
+					<Field label="API Key" hint="Ollama 與 OpenAI 相容可留空">
 						<Input type="password" bind:value={utilityProvider.api_key} placeholder="sk-..." />
 					</Field>
-					<Field label="Base URL" hint="自訂 provider 可填；空白會保存為 null">
-						<Input bind:value={utilityProvider.base_url} placeholder="https://api.openai.com/v1/chat/completions" />
+					<Field label="Base URL" hint="官方服務請留空；OpenAI 相容必填完整的 chat/completions 網址">
+						<Input bind:value={utilityProvider.base_url} placeholder="https://api.deepseek.com/chat/completions" />
 					</Field>
-					<Field label="Temperature" required>
-						<Input type="number" step="0.1" bind:value={utilityProvider.temperature} />
+					<Field label="Temperature" hint="空白代表不送，由模型決定；GPT-6.3、Opus 5.6 等模型請留空">
+						<Input type="number" step="0.1" min="0" bind:value={utilityProvider.temperature} />
 					</Field>
 					<Field label="Max Tokens" hint="空白代表不限制">
 						<Input type="number" min="1" bind:value={utilityProvider.max_tokens} />
+					</Field>
+					<Field label="思考強度" hint="空白代表由模型決定；常見值 low、medium、high，依模型而定">
+						<Input bind:value={utilityProvider.reasoning_effort} placeholder="medium" />
 					</Field>
 				</div>
 			{/if}

@@ -25,6 +25,11 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--article-outline-rounded]'
 	},
 	{
+		href: '/settings/proactive',
+		label: '主動互動',
+		icon: 'icon-[material-symbols--favorite-outline-rounded]'
+	},
+	{
 		href: '/settings/voice',
 		label: '語音',
 		icon: 'icon-[material-symbols--mic-outline-rounded]'
@@ -33,6 +38,11 @@ const settingsNav = [
 		href: '/settings/live2d',
 		label: 'Live2D',
 		icon: 'icon-[material-symbols--person-outline-rounded]'
+	},
+	{
+		href: '/settings/platforms',
+		label: '通訊平台',
+		icon: 'icon-[material-symbols--forum-outline-rounded]'
 	},
 	{
 		href: '/settings/node',
@@ -58,6 +68,11 @@ const settingsNav = [
 		href: '/settings/agents',
 		label: '子 Agent',
 		icon: 'icon-[material-symbols--groups-outline-rounded]'
+	},
+	{
+		href: '/settings/workers',
+		label: 'Worker',
+		icon: 'icon-[material-symbols--engineering-outline-rounded]'
 	},
 	{
 		href: '/settings/security',

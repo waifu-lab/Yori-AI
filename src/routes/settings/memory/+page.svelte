@@ -18,6 +18,7 @@ import type {
 	MemoryFactHistoryEntry,
 	MemoryInfo
 } from '$lib/backend/types'
+import BackendCard from './BackendCard.svelte'
 
 let info = $state<MemoryInfo | null>(null)
 let unsupported = $state(false)
@@ -139,6 +140,8 @@ onMount(loadInitial)
 </script>
 
 <div class="flex flex-col gap-3">
+	<BackendCard />
+
 	{#if info}
 		{@const backend = info.backend}
 		<Setting.Card

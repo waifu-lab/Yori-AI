@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Button, Field, Input, Select, Setting, Switch } from '@waifu/ui'
+import { Button, Field, Input, Select, Setting, Switch, Textarea } from '@waifu/ui'
 import { onMount } from 'svelte'
 import {
 	configToContext,
@@ -29,10 +29,34 @@ type HooksForm = Omit<HooksConfig, 'rate_limit_rpm'> & {
 }
 
 const historyStrategyOptions = [
-	{ value: 'sliding', label: 'Sliding' },
-	{ value: 'summary', label: 'Summary（尚未實作，同 Sliding）' },
-	{ value: 'full', label: 'Full' }
+	{ value: 'summary', label: 'Summary（把舊對話壓縮成摘要）' },
+	{ value: 'sliding', label: 'Sliding（丟掉最舊的訊息）' },
+	{ value: 'full', label: 'Full（保留全部）' }
 ]
+
+const templateFields = [
+	'now',
+	'UTC',
+	'user_id',
+	'display_name',
+	'source',
+	'settings_path',
+	'data_dir',
+	'config_dir',
+	'config_path',
+	'gateway_config_path'
+]
+
+/** 後端以 str.format 套用範本，未知欄位或單獨的大括號會讓每次對話都失敗 */
+function hasInvalidBraces(template: string): boolean {
+	const rest = template
+		.replaceAll('{{', '')
+		.replaceAll('}}', '')
+		.replace(/\{(\w+)\}/g, (field, name) =>
+			templateFields.includes(name) ? '' : field
+		)
+	return /[{}]/.test(rest)
+}
 
 let context = $state<ContextForm>(contextToForm(defaultContextConfig))
 let hooks = $state<HooksForm>(hooksToForm(defaultHooksConfig))
@@ -94,13 +118,24 @@ function cleanContext(): ContextConfig | null {
 		return null
 	}
 
+	const keepMessages = numberValue(context.compact_keep_messages, Number.NaN)
+	if (!Number.isInteger(keepMessages) || keepMessages < 0) {
+		error = '壓縮時保留的訊息數必須是 0 以上的整數'
+		return null
+	}
+	if (hasInvalidBraces(context.system_prompt_template)) {
+		error = '自訂 prompt 含有無法辨識的大括號；一般的大括號請寫成 {{ 與 }}'
+		return null
+	}
+
 	return {
 		...context,
 		system_prompt_template: context.system_prompt_template,
 		max_history_messages: maxHistoryMessages,
 		history_strategy: context.history_strategy,
 		context_token_budget: contextTokenBudget,
-		compact_threshold: compactThreshold
+		compact_threshold: compactThreshold,
+		compact_keep_messages: keepMessages
 	}
 }
 
@@ -176,7 +211,7 @@ onMount(loadConfig)
 	<Setting.Card
 		title="Context Budget"
 		icon="icon-[material-symbols--data-usage-outline-rounded]"
-		description="設定 context token 預算與觸發額外截斷的門檻；prompt 內容不在此頁提供編輯"
+		description="設定 context token 預算與觸發額外截斷的門檻"
 	>
 		<div class="flex flex-col gap-3">
 			{#if !loading}
@@ -186,6 +221,9 @@ onMount(loadConfig)
 					</Field>
 					<Field label="Compact Threshold" hint="0 到 1，例如 0.85" required>
 						<Input type="number" min="0" max="1" step="0.01" bind:value={context.compact_threshold} />
+					</Field>
+					<Field label="壓縮時保留的訊息數" hint="Summary 策略壓縮後保留最近幾則完整訊息" required>
+						<Input type="number" min="0" bind:value={context.compact_keep_messages} />
 					</Field>
 				</div>
 			{/if}
@@ -199,6 +237,18 @@ onMount(loadConfig)
 	>
 		{#if !loading}
 			<Switch id="builtin-prompt" label="使用內建 prompt" bind:checked={context.builtin_prompt} />
+		{/if}
+	</Setting.Card>
+
+	<Setting.Card
+		title="自訂 System Prompt"
+		icon="icon-[material-symbols--edit-note-outline-rounded]"
+		description="附加在內建 prompt 與角色卡之外的固定指示"
+	>
+		{#if !loading}
+			<Field hint={`可用欄位：${templateFields.map((name) => `{${name}}`).join('、')}；一般的大括號請寫成 {{ 與 }}`}>
+				<Textarea bind:value={context.system_prompt_template} rows={8} />
+			</Field>
 		{/if}
 	</Setting.Card>
 

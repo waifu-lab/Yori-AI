@@ -18,6 +18,7 @@ import { batchUpdateConfig, getAllConfig } from '$lib/backend/http'
 import type {
 	DeepLConfig,
 	GPTSoVITSTTSConfig,
+	NarrationMode,
 	OpenAITTSConfig,
 	STTConfig,
 	TTSBackend,
@@ -41,6 +42,7 @@ let ttsBackend = $state<TTSBackend>('openai')
 let openaiTts = $state<OpenAITTSConfig>({ ...defaultOpenAITTSConfig })
 let gptsovitsTts = $state<GPTSoVITSTTSConfig>({ ...defaultGPTSoVITSTTSConfig })
 let translation = $state<DeepLConfig>({ ...defaultDeepLConfig })
+let narration = $state<NarrationMode>(defaultVoiceConfig.narration)
 let lipsyncFps = $state(defaultVoiceConfig.lipsync_fps)
 let configLoading = $state(true)
 let configSaving = $state(false)
@@ -62,6 +64,12 @@ const streamingModeOptions = [
 	{ value: '1', label: '最佳品質' },
 	{ value: '2', label: '中等' },
 	{ value: '3', label: '最快' }
+]
+
+const narrationOptions = [
+	{ value: 'skip_asterisks', label: '略過 *動作描述*' },
+	{ value: 'quotes_only', label: '只唸引號內的台詞' },
+	{ value: 'all', label: '全部唸出' }
 ]
 
 const ttsVoiceOptions = [
@@ -96,6 +104,7 @@ function applyVoice(voice: VoiceConfig) {
 	}
 	ttsBackend = voice.tts?.backend ?? 'openai'
 	translation = withDefaults(defaultDeepLConfig, voice.translation)
+	narration = voice.narration
 	lipsyncFps = voice.lipsync_fps
 }
 
@@ -159,7 +168,25 @@ function cleanRetry(form: TTSConfig) {
 		configError = 'TTS 重試間隔必須是 0 以上的數字'
 		return null
 	}
-	return { timeout_retries: timeoutRetries, retry_backoff_s: retryBackoff }
+	const maxConcurrency = numberValue(form.max_concurrency, Number.NaN)
+	const firstClauseMinChars = numberValue(
+		form.first_clause_min_chars,
+		Number.NaN
+	)
+	if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
+		configError = 'TTS 同時合成句數必須是 1 以上的整數'
+		return null
+	}
+	if (!Number.isInteger(firstClauseMinChars) || firstClauseMinChars < 1) {
+		configError = 'TTS 首句最少字數必須是 1 以上的整數'
+		return null
+	}
+	return {
+		timeout_retries: timeoutRetries,
+		retry_backoff_s: retryBackoff,
+		max_concurrency: maxConcurrency,
+		first_clause_min_chars: firstClauseMinChars
+	}
 }
 
 function cleanOpenAITts(): OpenAITTSConfig | null {
@@ -280,6 +307,7 @@ async function saveVoiceConfig() {
 		const payload: VoiceConfig = {
 			stt: cleanedStt,
 			tts: cleanedTts,
+			narration,
 			lipsync_fps: fps,
 			translation: cleanedTranslation
 		}
@@ -405,6 +433,12 @@ onMount(async () => {
 						<Field label="重試間隔 (秒)">
 							<Input type="number" min="0" step="0.1" bind:value={openaiTts.retry_backoff_s} />
 						</Field>
+						<Field label="同時合成句數">
+							<Input type="number" min="1" bind:value={openaiTts.max_concurrency} />
+						</Field>
+						<Field label="首句最少字數" hint="第一句達到此字數就先合成，數字越小越快出聲">
+							<Input type="number" min="1" bind:value={openaiTts.first_clause_min_chars} />
+						</Field>
 					</div>
 				{:else}
 					<div class="grid gap-3 md:grid-cols-2">
@@ -457,8 +491,21 @@ onMount(async () => {
 						<Field label="重試間隔 (秒)">
 							<Input type="number" min="0" step="0.1" bind:value={gptsovitsTts.retry_backoff_s} />
 						</Field>
+						<Field label="同時合成句數">
+							<Input type="number" min="1" bind:value={gptsovitsTts.max_concurrency} />
+						</Field>
+						<Field label="首句最少字數" hint="第一句達到此字數就先合成，數字越小越快出聲">
+							<Input type="number" min="1" bind:value={gptsovitsTts.first_clause_min_chars} />
+						</Field>
 					</div>
 				{/if}
+				<Field label="朗讀範圍">
+					<Select
+						options={narrationOptions}
+						bind:value={narration}
+						onValueChange={(value) => (narration = value as NarrationMode)}
+					/>
+				</Field>
 			{/if}
 		</div>
 	</Setting.Card>

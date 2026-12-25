@@ -4,8 +4,14 @@ import type {
 	DeepLConfig,
 	GatewayConfig,
 	GPTSoVITSTTSConfig,
+	GroupBatchConfig,
+	HeartbeatEventConfig,
+	HistoryTreeMemoryConfig,
 	HooksConfig,
+	MoodConfig,
+	NarrationMode,
 	OpenAITTSConfig,
+	PermissionsConfig,
 	ProviderConfig,
 	STTConfig,
 	TTSBackend,
@@ -26,9 +32,10 @@ export const defaultContextConfig: ContextConfig = {
 	builtin_prompt: true,
 	system_prompt_template: '',
 	max_history_messages: 20,
-	history_strategy: 'sliding',
+	history_strategy: 'summary',
 	context_token_budget: null,
-	compact_threshold: 0.85
+	compact_threshold: 0.85,
+	compact_keep_messages: 6
 }
 
 export const defaultHooksConfig: HooksConfig = {
@@ -43,8 +50,9 @@ export const defaultProviderConfig: ProviderConfig = {
 	api_key: '',
 	base_url: null,
 	model: '',
-	temperature: 0.7,
-	max_tokens: null
+	temperature: null,
+	max_tokens: null,
+	reasoning_effort: null
 }
 
 export const defaultSTTConfig: STTConfig = {
@@ -64,7 +72,9 @@ export const defaultOpenAITTSConfig: OpenAITTSConfig = {
 	response_format: 'mp3',
 	speed: 1.0,
 	timeout_retries: 1,
-	retry_backoff_s: 0.1
+	retry_backoff_s: 0.1,
+	max_concurrency: 2,
+	first_clause_min_chars: 4
 }
 
 export const defaultGPTSoVITSTTSConfig: GPTSoVITSTTSConfig = {
@@ -83,7 +93,9 @@ export const defaultGPTSoVITSTTSConfig: GPTSoVITSTTSConfig = {
 	temperature: 1.0,
 	timeout: 60.0,
 	timeout_retries: 1,
-	retry_backoff_s: 0.1
+	retry_backoff_s: 0.1,
+	max_concurrency: 2,
+	first_clause_min_chars: 4
 }
 
 export const defaultTTSConfigs: Record<TTSBackend, TTSConfig> = {
@@ -99,6 +111,7 @@ export const defaultDeepLConfig: DeepLConfig = {
 export const defaultVoiceConfig: VoiceConfig = {
 	stt: null,
 	tts: null,
+	narration: 'skip_asterisks',
 	lipsync_fps: 20,
 	translation: null
 }
@@ -109,6 +122,61 @@ export const defaultNodeConfig: WaifuNodeConfig = {
 	token: '',
 	invoke_timeout_ms: 10000,
 	ping_interval_s: 30
+}
+
+export const defaultGroupBatchConfig: GroupBatchConfig = {
+	enabled: false,
+	window_s: 15,
+	max_reply: 3,
+	prefix: '#',
+	max_buffer: 30
+}
+
+export const defaultHistoryTreeConfig: HistoryTreeMemoryConfig = {
+	base_url: 'http://localhost:8000',
+	timeout_s: 10,
+	top_k: 5,
+	rerank: false,
+	analyze_query: true,
+	query_graph: 'world',
+	ingest_graph: 'world'
+}
+
+export const defaultMoodConfig: MoodConfig = {
+	enabled: false,
+	baseline: 80,
+	user_response: 5,
+	no_response: -10,
+	response_timeout_s: 60,
+	regression_per_min: 1,
+	bands: [
+		{ name: 'excited', min_score: 90, interval_s: 300 },
+		{ name: 'normal', min_score: 80, interval_s: 900 },
+		{ name: 'low', min_score: 60, interval_s: 2700 }
+	],
+	prompt: '請根據上下文，自然地主動找使用者聊點什麼。'
+}
+
+/** 後端未設定 heartbeat 時使用的內建事件，作為自訂時的起始內容 */
+export const builtinHeartbeatEvents: HeartbeatEventConfig[] = [
+	{
+		event_name: 'active',
+		kind: 'llm',
+		prompt: '使用者回到電腦前了，請自然地打個招呼。'
+	},
+	{
+		event_name: 'pet',
+		kind: 'llm',
+		prompt: '使用者剛剛摸了你，請用可愛的方式回應這個互動。'
+	}
+]
+
+export const defaultPermissionsConfig: PermissionsConfig = {
+	owners: [],
+	public_tools: ['websearch', 'webfetch'],
+	source_tools: {},
+	confirm_tools: ['shell', 'write', 'file_edit', 'file_patch'],
+	approval_timeout_s: 300
 }
 
 export function withDefaults<T extends object>(
@@ -131,6 +199,53 @@ export function pickSection(
 		if (!leaf.includes('.')) section[leaf] = value
 	}
 	return Object.keys(section).length ? section : null
+}
+
+/** 還原 flatten 後 `prefix.*` 的巢狀內容；沒有任何欄位時回傳 null */
+export function pickTree(
+	config: Partial<WaifuConfig>,
+	prefix: string
+): Record<string, unknown> | null {
+	const tree: Record<string, unknown> = {}
+	const head = `${prefix}.`
+	for (const [key, value] of Object.entries(config)) {
+		if (!key.startsWith(head)) continue
+		const parents = key.slice(head.length).split('.')
+		const leaf = parents.pop() as string
+		let node = tree
+		for (const name of parents) {
+			node[name] ??= {}
+			node = node[name] as Record<string, unknown>
+		}
+		node[leaf] = value
+	}
+	return Object.keys(tree).length ? tree : null
+}
+
+export interface NumberRule {
+	label: string
+	min?: number
+	max?: number
+	integer?: boolean
+}
+
+/** 依規則檢查數字欄位，回傳第一個不合格欄位的錯誤訊息 */
+export function findNumberError<T extends object>(
+	values: T,
+	rules: Partial<Record<keyof T, NumberRule>>
+): string | null {
+	for (const [key, rule] of Object.entries(rules) as [keyof T, NumberRule][]) {
+		const value: unknown = values[key]
+		if (typeof value !== 'number' || !Number.isFinite(value))
+			return `${rule.label}必須是數字`
+		if (rule.integer && !Number.isInteger(value))
+			return `${rule.label}必須是整數`
+		if (rule.min !== undefined && value < rule.min)
+			return `${rule.label}不可小於 ${rule.min}`
+		if (rule.max !== undefined && value > rule.max)
+			return `${rule.label}不可大於 ${rule.max}`
+	}
+	return null
 }
 
 export function configToGateway(config: Partial<WaifuConfig>): GatewayConfig {
@@ -165,7 +280,8 @@ export function contextToConfig(context: ContextConfig): ConfigUpdate {
 		'context.max_history_messages': context.max_history_messages,
 		'context.history_strategy': context.history_strategy,
 		'context.context_token_budget': context.context_token_budget,
-		'context.compact_threshold': context.compact_threshold
+		'context.compact_threshold': context.compact_threshold,
+		'context.compact_keep_messages': context.compact_keep_messages
 	}
 }
 
@@ -195,7 +311,7 @@ export function configToProvider(
 	)
 }
 
-/** 主要 provider 逐欄寫入，model / temperature / max_tokens 可即時生效 */
+/** 主要 provider 逐欄寫入，model / temperature / max_tokens / reasoning_effort 可即時生效 */
 export function providerToConfig(provider: ProviderConfig): ConfigUpdate {
 	return {
 		'provider.provider': provider.provider,
@@ -203,7 +319,8 @@ export function providerToConfig(provider: ProviderConfig): ConfigUpdate {
 		'provider.base_url': provider.base_url,
 		'provider.model': provider.model,
 		'provider.temperature': provider.temperature,
-		'provider.max_tokens': provider.max_tokens
+		'provider.max_tokens': provider.max_tokens,
+		'provider.reasoning_effort': provider.reasoning_effort
 	}
 }
 
@@ -225,6 +342,9 @@ export function configToVoice(config: Partial<WaifuConfig>): VoiceConfig {
 		tts: tts
 			? ({ ...defaultTTSConfigs[backend], ...tts, backend } as TTSConfig)
 			: null,
+		narration:
+			(config['voice.narration'] as NarrationMode | undefined) ??
+			defaultVoiceConfig.narration,
 		lipsync_fps:
 			(config['voice.lipsync_fps'] as number | null | undefined) ??
 			defaultVoiceConfig.lipsync_fps,
@@ -237,6 +357,7 @@ export function configToVoice(config: Partial<WaifuConfig>): VoiceConfig {
 /** stt / tts / translation 以子樹整批寫入，null 代表停用 */
 export function voiceToConfig(voice: VoiceConfig): ConfigUpdate {
 	return {
+		'voice.narration': voice.narration,
 		'voice.lipsync_fps': voice.lipsync_fps,
 		'voice.stt': voice.stt ?? null,
 		'voice.tts': voice.tts ?? null,
@@ -244,14 +365,10 @@ export function voiceToConfig(voice: VoiceConfig): ConfigUpdate {
 	}
 }
 
+/** 沒有 node 設定時後端視為停用 */
 export function configToNode(config: Partial<WaifuConfig>): WaifuNodeConfig {
-	return withDefaults(defaultNodeConfig, {
-		enabled: config['node.enabled'] ?? undefined,
-		path: config['node.path'] ?? undefined,
-		token: config['node.token'] ?? undefined,
-		invoke_timeout_ms: config['node.invoke_timeout_ms'] ?? undefined,
-		ping_interval_s: config['node.ping_interval_s'] ?? undefined
-	})
+	const node = pickSection(config, 'node') as Partial<WaifuNodeConfig> | null
+	return withDefaults(defaultNodeConfig, node ?? { enabled: false })
 }
 
 export function nodeToConfig(node: WaifuNodeConfig): ConfigUpdate {

@@ -14,6 +14,7 @@ export interface ContextConfig {
 	history_strategy: HistoryStrategy;
 	context_token_budget?: number | null;
 	compact_threshold: number;
+	compact_keep_messages: number;
 }
 
 export interface HooksConfig {
@@ -28,8 +29,9 @@ export interface ProviderConfig {
 	api_key: string;
 	base_url?: string | null;
 	model: string;
-	temperature: number;
+	temperature?: number | null;
 	max_tokens?: number | null;
+	reasoning_effort?: string | null;
 }
 
 export interface STTConfig {
@@ -45,6 +47,8 @@ export type TTSBackend = 'openai' | 'gptsovits';
 interface TTSBackendConfig {
 	timeout_retries: number;
 	retry_backoff_s: number;
+	max_concurrency: number;
+	first_clause_min_chars: number;
 }
 
 export interface OpenAITTSConfig extends TTSBackendConfig {
@@ -81,9 +85,12 @@ export interface DeepLConfig {
 	target_lang: string;
 }
 
+export type NarrationMode = 'skip_asterisks' | 'quotes_only' | 'all';
+
 export interface VoiceConfig {
 	stt?: STTConfig | null;
 	tts?: TTSConfig | null;
+	narration: NarrationMode;
 	lipsync_fps: number;
 	translation?: DeepLConfig | null;
 }
@@ -94,6 +101,83 @@ export interface WaifuNodeConfig {
 	token: string;
 	invoke_timeout_ms: number;
 	ping_interval_s: number;
+}
+
+export interface GroupBatchConfig {
+	enabled: boolean;
+	window_s: number;
+	max_reply: number;
+	prefix: string;
+	max_buffer: number;
+}
+
+export type MemoryBackend = 'auto' | 'none' | 'file' | 'history_tree' | 'plugin';
+
+export interface HistoryTreeMemoryConfig {
+	base_url: string;
+	timeout_s: number;
+	top_k: number;
+	rerank: boolean;
+	analyze_query: boolean;
+	query_graph: 'world' | 'self' | 'all';
+	ingest_graph: 'world' | 'self';
+}
+
+export type HeartbeatKind = 'llm' | 'greeting_pool' | 'mood';
+
+export interface HeartbeatEventConfig {
+	event_name: string;
+	kind: HeartbeatKind;
+	prompt?: string | null;
+	pool?: string[] | null;
+}
+
+export interface MoodBandConfig {
+	name: string;
+	min_score: number;
+	interval_s: number;
+}
+
+export interface MoodConfig {
+	enabled: boolean;
+	baseline: number;
+	user_response: number;
+	no_response: number;
+	response_timeout_s: number;
+	regression_per_min: number;
+	bands: MoodBandConfig[];
+	prompt: string;
+}
+
+export interface PermissionsConfig {
+	owners: string[];
+	public_tools: string[];
+	source_tools: Record<string, string[]>;
+	confirm_tools: string[];
+	approval_timeout_s: number;
+}
+
+export type WorkerKind = 'claude_code' | 'codex' | 'command';
+
+export interface WorkerConfig {
+	name: string;
+	kind: WorkerKind;
+	description: string;
+	command?: string | null;
+	args: string[];
+	cwd?: string | null;
+	timeout_s: number;
+}
+
+export interface WorkerStatus {
+	name: string;
+	available: boolean;
+}
+
+export type AdapterConfig = Record<string, unknown>;
+
+export interface GatewayRuntimeConfig {
+	adapters: Record<string, AdapterConfig>;
 }
 
 export interface WaifuConfig {
@@ -111,14 +195,16 @@ export interface WaifuConfig {
 	'provider.api_key': string;
 	'provider.base_url'?: string | null;
 	'provider.model': string;
-	'provider.temperature': number;
+	'provider.temperature'?: number | null;
 	'provider.max_tokens'?: number | null;
+	'provider.reasoning_effort'?: string | null;
 	'utility_provider.provider'?: string | null;
 	'utility_provider.api_key'?: string | null;
 	'utility_provider.base_url'?: string | null;
 	'utility_provider.model'?: string | null;
 	'utility_provider.temperature'?: number | null;
 	'utility_provider.max_tokens'?: number | null;
+	'utility_provider.reasoning_effort'?: string | null;
 	'voice.lipsync_fps'?: number | null;
 	'hooks.emotion'?: boolean;
 	'hooks.tts'?: boolean;
