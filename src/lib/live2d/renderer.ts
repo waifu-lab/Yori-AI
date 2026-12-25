@@ -1,5 +1,5 @@
 import type { Application } from 'pixi.js';
-import type { ExpressionManager, Live2DModel as Live2DModelType } from 'untitled-pixi-live2d-engine';
+import type { ExpressionManager, Live2DModel as Live2DModelType } from 'untitled-pixi-live2d-engine/cubism';
 import type { Viseme } from '$lib/backend/types';
 import { setLipsyncMode } from '$lib/commands';
 
@@ -66,7 +66,7 @@ async function ensureLoaded() {
 		pixi.loadTextures.config.preferWorkers = false;
 	}
 
-	const engine = await import('untitled-pixi-live2d-engine');
+	const engine = await import('untitled-pixi-live2d-engine/cubism');
 	Live2DModel_ = engine.Live2DModel;
 	initialized = true;
 }

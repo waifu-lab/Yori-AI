@@ -126,7 +126,6 @@ fn find_model_file(dir: &Path) -> Option<PathBuf> {
         if p.is_file() {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
             if name.ends_with(".model3.json")
-                || name.ends_with(".model.json")
                 || name == "index.json"
             {
                 return Some(p);

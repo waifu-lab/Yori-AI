@@ -247,7 +247,7 @@
 			});
 		}
 
-		await Promise.all([loadScript('/live2d.min.js'), loadScript('/live2dcubismcore.min.js')]);
+		await loadScript('/live2dcubismcore.min.js');
 
 		await initApp(container);
 

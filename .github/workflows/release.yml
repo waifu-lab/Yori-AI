@@ -36,10 +36,8 @@ jobs:
         shell: bash
         run: |
           curl -fsSL -o static/live2dcubismcore.min.js https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js
-          curl -fsSL -o static/live2d.min.js https://cdn.jsdelivr.net/gh/dylanNew/live2d@fd9fd400845e9a00bb194fdac0b6635c753a1e8a/webgl/Live2D/lib/live2d.min.js
           sha256sum -c - <<'SUMS'
           25ae938cb4fe282ce189b357bcc97e603d1e1f7ec78bf04150d401c23cdc792f  static/live2dcubismcore.min.js
-          e4ea1f18bdd44b65394ffd5a1bab16982e88757d45134d1bd0737c8a6b3ddd08  static/live2d.min.js
           SUMS
 
       - run: pnpm install --frozen-lockfile
@@ -48,6 +46,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Yori AI ${{ github.ref_name }}
