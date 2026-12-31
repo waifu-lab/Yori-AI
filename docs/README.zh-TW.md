@@ -8,6 +8,8 @@ Yori AI 是一個個人 AI 桌寵啟動器，無法獨立運作，需運行[waif
 
 ## 快速開始
 
+安裝 Yori AI 後，在「設定 → Waifu」就能安裝、啟動與更新 waifu 後端。如果已經用 `uv tool install waifucore` 安裝過，Yori 會直接管理同一份。
+
 ## 開發
 
 

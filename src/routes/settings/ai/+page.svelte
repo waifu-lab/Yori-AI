@@ -6,6 +6,7 @@ import {
 	defaultProviderConfig,
 	nullableNumber,
 	nullableString,
+	providerOptions,
 	providerToConfig,
 	requiredString,
 	utilityProviderToConfig,
@@ -23,14 +24,6 @@ type ProviderForm = Omit<
 	max_tokens: string | number
 	reasoning_effort: string
 }
-
-const providerOptions = [
-	{ value: 'openai', label: 'OpenAI' },
-	{ value: 'anthropic', label: 'Claude (Anthropic)' },
-	{ value: 'google', label: 'Gemini (Google)' },
-	{ value: 'openai_compatible', label: 'OpenAI 相容（DeepSeek、OpenRouter 等）' },
-	{ value: 'ollama', label: 'Ollama' }
-]
 
 let provider = $state<ProviderForm>(providerToForm(defaultProviderConfig))
 let utilityProvider = $state<ProviderForm>(

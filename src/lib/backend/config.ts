@@ -45,6 +45,14 @@ export const defaultHooksConfig: HooksConfig = {
 	rate_limit_rpm: null
 }
 
+export const providerOptions = [
+	{ value: 'openai', label: 'OpenAI' },
+	{ value: 'anthropic', label: 'Claude (Anthropic)' },
+	{ value: 'google', label: 'Gemini (Google)' },
+	{ value: 'openai_compatible', label: 'OpenAI 相容（DeepSeek、OpenRouter 等）' },
+	{ value: 'ollama', label: 'Ollama' }
+]
+
 export const defaultProviderConfig: ProviderConfig = {
 	provider: '',
 	api_key: '',

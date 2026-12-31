@@ -4,8 +4,8 @@ export function openLive2dWindow(): Promise<void> {
 	return invoke('open_live2d_window');
 }
 
-export function openSettingsWindow(): Promise<void> {
-	return invoke('open_settings_window');
+export function openSettingsWindow(path?: string): Promise<void> {
+	return invoke('open_settings_window', { path });
 }
 
 export function closeLive2dWindow(): Promise<void> {
@@ -58,6 +58,64 @@ export async function readFile(filePath: string): Promise<Uint8Array> {
 	}
 
 	return Uint8Array.from(result.data);
+}
+
+export type WaifuState = 'stopped' | 'starting' | 'running' | 'failed';
+
+export interface WaifuStatus {
+	installed: boolean;
+	version: string | null;
+	configured: boolean;
+	state: WaifuState;
+	external: boolean;
+	autostart: boolean;
+}
+
+export interface WaifuSetupOptions {
+	provider: string;
+	api_key: string;
+	base_url: string | null;
+	model: string;
+}
+
+export function getWaifuStatus(): Promise<WaifuStatus> {
+	return invoke('waifu_status');
+}
+
+export function getWaifuLogs(): Promise<string[]> {
+	return invoke('waifu_logs');
+}
+
+export function installWaifu(): Promise<void> {
+	return invoke('waifu_install');
+}
+
+export function setupWaifu(options: WaifuSetupOptions): Promise<void> {
+	return invoke('waifu_setup', { options });
+}
+
+export function startWaifu(): Promise<void> {
+	return invoke('waifu_start');
+}
+
+export function stopWaifu(): Promise<void> {
+	return invoke('waifu_stop');
+}
+
+export function getWaifuNewerVersion(): Promise<string | null> {
+	return invoke('waifu_newer_version');
+}
+
+export function updateWaifu(): Promise<void> {
+	return invoke('waifu_update');
+}
+
+export function uninstallWaifu(): Promise<void> {
+	return invoke('waifu_uninstall');
+}
+
+export function setWaifuAutostart(enabled: boolean): Promise<void> {
+	return invoke('waifu_set_autostart', { enabled });
 }
 
 export type NodeStatus = 'running' | 'stopped';

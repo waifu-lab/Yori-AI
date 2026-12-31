@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import axios from 'axios'
 
 import type {
@@ -43,8 +44,20 @@ function toHttpBase(wsUrl: string): string {
 }
 
 let _httpBase: string | null = null
+
+let watchingBackendUrl = false
+function watchBackendUrl() {
+	if (watchingBackendUrl) return
+	watchingBackendUrl = true
+	void listen('backend-url-changed', () => {
+		_httpBase = null
+		void getHttpBase()
+	})
+}
+
 async function getHttpBase(): Promise<string> {
 	if (!_httpBase) {
+		watchBackendUrl()
 		const wsUrl = await invoke<string>('backend_get_url')
 		_httpBase = toHttpBase(wsUrl)
 	}

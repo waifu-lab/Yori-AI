@@ -44,6 +44,7 @@ pub fn backend_set_url(url: String, app: AppHandle, state: State<AppState>) -> R
     state.set_backend_url(url.clone());
     let store = app.store("settings.json").map_err(|e| e.to_string())?;
     store.set(STORE_KEY_BACKEND_URL, url);
+    app.emit("backend-url-changed", ()).ok();
     store.save().map_err(|e| e.to_string())
 }
 

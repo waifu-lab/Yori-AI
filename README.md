@@ -6,6 +6,8 @@ Yori AI is a personal AI desktop pet launcher. It cannot run independently and r
 
 ## Quick Start
 
+Install Yori AI and open **Settings → Waifu** to install, start and update the waifu backend. If you already installed waifu with `uv tool install waifucore`, Yori manages that same installation.
+
 ## Development
 
 Install dependencies:

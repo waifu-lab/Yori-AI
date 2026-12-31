@@ -5,6 +5,7 @@
 	import { check, type Update } from '@tauri-apps/plugin-updater';
 	import { Chat, GalDialogue } from '@waifu/ui';
 	import UpdateCard from '$lib/UpdateCard.svelte';
+	import WaifuInstallCard, { shouldOfferInstall } from '$lib/WaifuInstallCard.svelte';
 	import {
 		isBackendConnected,
 		onChunk,
@@ -229,6 +230,11 @@
 	}
 
 	let update = $state.raw<Update | null>(null);
+	let offerInstall = $state(false);
+
+	onMount(async () => {
+		offerInstall = await shouldOfferInstall();
+	});
 
 	onMount(async () => {
 		if (!import.meta.env.DEV) update = await check().catch(() => null);
@@ -288,6 +294,7 @@
 		unlistenActivity = await Promise.all([
 			onConnected(() => {
 				wsConnected = true;
+				sendLive2dSync(getExpressionNames()).catch(console.warn);
 			}),
 			onDisconnected(() => {
 				wsConnected = false;
@@ -474,7 +481,7 @@
 	<GalDialogue bind:open={dialogueOpen} {...dialogue} />
 </div>
 
-{#if approvals.length > 0 || update}
+{#if approvals.length > 0 || update || offerInstall}
 	<section class="approval-overlay">
 		{#each approvals as approval (approval.id)}
 			<article class="approval-item">
@@ -499,6 +506,11 @@
 		{#if update}
 			<article class="approval-item">
 				<UpdateCard {update} onDismiss={() => (update = null)} />
+			</article>
+		{/if}
+		{#if offerInstall}
+			<article class="approval-item">
+				<WaifuInstallCard onDismiss={() => (offerInstall = false)} />
 			</article>
 		{/if}
 	</section>

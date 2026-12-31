@@ -230,15 +230,18 @@ pub fn get_current_model_url(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-pub async fn open_settings_window(app: AppHandle) -> Result<(), String> {
+pub async fn open_settings_window(app: AppHandle, path: Option<String>) -> Result<(), String> {
     use tauri::WebviewUrl;
     match app.get_webview_window("settings") {
         Some(win) => {
+            if let Some(path) = path {
+                win.emit_to("settings", "settings-navigate", path).map_err(|e| e.to_string())?;
+            }
             win.show().map_err(|e| e.to_string())?;
             win.set_focus().map_err(|e| e.to_string())
         }
         None => {
-            tauri::WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App("settings".into()))
+            tauri::WebviewWindowBuilder::new(&app, "settings", WebviewUrl::App(path.as_deref().unwrap_or("settings").into()))
                 .title("設定")
                 .inner_size(860.0, 600.0)
                 .build()

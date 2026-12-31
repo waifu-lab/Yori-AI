@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { setCharacterModel } from '$lib/commands';
 import { getActiveCharacter, getCharacter, getCharacterGreetings, listCharacters, listConversations } from './http';
 import type { ConversationItem } from './types';
+import { onConnected } from './ws';
 
 type Target = 'latest' | 'new' | ConversationItem;
 type SavedTurn = { id: string; source: 'http' | 'ws' };
@@ -66,6 +67,9 @@ export async function coordinateConversations() {
 	await Promise.all([
 		listen<Target>('open-conversation', ({ payload }) => open(payload)),
 		listen('active-character-changed', () => open('latest')),
+		onConnected(() => {
+			if (!current) void open('latest');
+		}),
 		listen<string>('conversation-request', ({ payload }) => {
 			if (current) return emitTo(payload, 'conversation-selected', current);
 		}),

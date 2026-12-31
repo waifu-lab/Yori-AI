@@ -48,7 +48,7 @@ impl WsActor {
         let url = ws_url(&self.url);
         let mut delay = RECONNECT_INITIAL_MS;
 
-        loop {
+        while !self.rx.is_closed() {
             match connect_async(&url).await {
                 Ok((ws_stream, _)) => {
                     self.connected.store(true, Ordering::Relaxed);

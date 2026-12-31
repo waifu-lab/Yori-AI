@@ -1,5 +1,8 @@
 <script lang="ts">
+import { listen } from '@tauri-apps/api/event'
 import { AppShell, SettingsLayout, Sidebar } from '@waifu/ui'
+import { onMount } from 'svelte'
+import { goto } from '$app/navigation'
 import { page } from '$app/state'
 import type { LayoutProps } from './$types'
 
@@ -63,6 +66,11 @@ const settingsNav = [
 		icon: 'icon-[material-symbols--settings-outline-rounded]'
 	},
 	{
+		href: '/settings/waifu',
+		label: 'Waifu',
+		icon: 'icon-[material-symbols--dns-outline]'
+	},
+	{
 		href: '/settings/characters',
 		label: '角色',
 		icon: 'icon-[material-symbols--id-card-outline-rounded]'
@@ -116,6 +124,11 @@ const settingsNav = [
 ]
 
 let { children }: LayoutProps = $props()
+
+onMount(() => {
+	const unlisten = listen<string>('settings-navigate', (e) => void goto(e.payload))
+	return () => void unlisten.then((off) => off())
+})
 
 const currentNav = $derived(
 	[...settingsNav, ...advancedNav]

@@ -5,6 +5,7 @@ pub const STORE_KEY_LIVE2D_MODEL_PATH: &str = "live2d_model_path";
 pub const STORE_KEY_LIVE2D_SCALE: &str = "live2d_scale";
 pub const STORE_KEY_LIVE2D_OFFSET_X: &str = "live2d_offset_x";
 pub const STORE_KEY_LIVE2D_OFFSET_Y: &str = "live2d_offset_y";
+pub const STORE_KEY_WAIFU_AUTOSTART: &str = "waifu_autostart";
 const DEFAULT_BACKEND_URL: &str = "ws://127.0.0.1:8765";
 
 /// In-memory runtime state shared across Tauri commands.

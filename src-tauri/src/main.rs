@@ -5,6 +5,7 @@ mod audio;
 mod backend;
 mod command;
 mod core;
+mod waifu;
 mod waifu_node;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -22,6 +23,7 @@ fn main() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .manage(live2d_server)
         .manage(backend::BackendWs::new())
+        .manage(waifu::WaifuServer::new())
         .manage(waifu_node::WaifuNodeManager::new())
         .manage(core::state::AppState::new())
         .manage(audio_player)
@@ -66,6 +68,16 @@ fn main() {
             command::audio::list_input_devices,
             command::audio::vad_set_device,
             command::audio::vad_get_device,
+            command::waifu::waifu_status,
+            command::waifu::waifu_logs,
+            command::waifu::waifu_install,
+            command::waifu::waifu_setup,
+            command::waifu::waifu_start,
+            command::waifu::waifu_stop,
+            command::waifu::waifu_newer_version,
+            command::waifu::waifu_update,
+            command::waifu::waifu_uninstall,
+            command::waifu::waifu_set_autostart,
             // waifu-node
             command::waifu_node::waifu_node_install,
             command::waifu_node::waifu_node_start,
@@ -123,6 +135,7 @@ fn main() {
                 let url = tauri::Manager::state::<core::state::AppState>(handle).get_backend_url();
                 tauri::Manager::state::<backend::BackendWs>(handle).connect(url, handle.clone());
             }
+            tauri::async_runtime::spawn(waifu::autostart_if_enabled(handle.clone()));
 
             command::mouse_track::start_mouse_tracker(app.handle().clone());
             {
